@@ -151,6 +151,9 @@ _FILE_EXTENSIONS = frozenset(
         ".tab",
         ".dat",
         ".txt",
+        ".xml",
+        ".vot",
+        ".votable",
     }
 )
 

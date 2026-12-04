@@ -132,6 +132,9 @@ DATA_SUFFIXES: Final = frozenset(
         ".fz",
         ".parquet",
         ".pq",
+        ".xml",
+        ".vot",
+        ".votable",
     }
 )
 _COMPRESSION: Final = frozenset({".gz", ".bz2", ".xz"})

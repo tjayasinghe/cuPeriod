@@ -189,6 +189,21 @@ Is the best peak the true frequency, or a sidelobe of the sampling's spectral wi
    WindowPeak
 ```
 
+## Survey readers
+
+Survey products that need more than a column map (see {doc}`../guide/gaia`).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   read_gaia_epoch_photometry
+   iter_gaia_epoch_photometry
+   surveys.gaia.GaiaErrorRenormalisation
+   surveys.gaia.gaia_time_to_bjd
+```
+
 ## Light curves & inputs
 
 Containers for the data, and the column/domain mapping that ingests heterogeneous tables.

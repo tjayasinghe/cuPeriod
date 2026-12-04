@@ -41,6 +41,9 @@ LIGHTCURVE_SUFFIXES = (
     ".txt",
     ".tsv",
     ".tab",
+    ".xml",
+    ".vot",
+    ".votable",
 )
 
 

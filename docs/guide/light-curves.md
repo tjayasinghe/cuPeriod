@@ -67,8 +67,9 @@ O(1/N) level there.)
 
 ## Loading from a file
 
-{meth}`LightCurve.from_file <cuperiod.LightCurve.from_file>` reads CSV, ECSV, FITS, and
-Parquet by extension; {meth}`~cuperiod.LightCurve.from_fits` targets a specific FITS HDU:
+{meth}`LightCurve.from_file <cuperiod.LightCurve.from_file>` reads CSV, ECSV, FITS,
+Parquet and VOTable by extension; {meth}`~cuperiod.LightCurve.from_fits` targets a
+specific FITS HDU:
 
 ```python
 lc = LightCurve.from_file("star.parquet")
@@ -78,8 +79,9 @@ lc = LightCurve.from_fits("lightcurve.fits", hdu=1)
 
 The originating path is recorded in `lc.meta["source"]`. Tab-separated (`.tsv`/`.tab`)
 and other text tables (`.dat`/`.txt`, flavour guessed) read too, as do `.fts` and `.fz`
-FITS files; the text and FITS formats may also be compressed (`star.fits.gz`,
-`star.csv.bz2`, `.xz`). UTF-8 files that start with a byte-order mark — Excel's
+FITS files, and VOTables (`.xml`, `.vot`, `.votable`: the first table of the file, as
+archive services such as VizieR, IRSA and the Gaia archive serve them); the text, FITS and
+VOTable formats may also be compressed (`star.fits.gz`, `star.csv.bz2`, `.xz`). UTF-8 files that start with a byte-order mark — Excel's
 *CSV UTF-8* — load with their first column name intact. Parquet categorical columns with
 nulls read correctly, and a column that cannot be converted is named in the error
 (`time column 'date' could not be converted to float64: ...`).
@@ -182,7 +184,7 @@ surveys, so a downloaded table usually needs **no column hints** — `cup.period
   - `PDCSAP_FLUX`
   - `PDCSAP_FLUX_ERR`
   - —
-* - Gaia (DR3 epoch)
+* - Gaia (DR3 flat epoch table) ⁴
   - `time`
   - `flux` (or `mag`)
   - `flux_error`
@@ -205,7 +207,28 @@ flux (`uJy`); `domain="magnitude"` picks `m`/`dm` instead (as does pinning
 `ColumnMap(value="m")`). ² LSST DP0.2 uses the older
 `midPointTai` / `psFlux` / `psFluxErr` / `filterName`, which are also detected. ³ MACHO's
 raw per-column header spellings are not consistently documented; if a file uses
-non-standard names, pass an explicit {class}`~cuperiod.ColumnMap`.
+non-standard names, pass an explicit {class}`~cuperiod.ColumnMap`. ⁴ Gaia epoch
+photometry has its own reader, {func}`~cuperiod.read_gaia_epoch_photometry`, which you
+should prefer: DR4's files keep each band in its own columns (no band column at all),
+times are in Gaia's TCB scale, and the flags decide which points are measurements
+(see {doc}`gaia`).
+
+### Wide tables: one column set per band
+
+Some products keep each band in its own columns on one row per epoch — `g_time, g_mag,
+g_err, r_time, r_mag, r_err` — instead of a band column. Name each band's columns and
+{meth}`MultiBandLightCurve.from_wide <cuperiod.MultiBandLightCurve.from_wide>` builds the
+multi-band light curve:
+
+```python
+mb = cup.MultiBandLightCurve.from_wide(
+    df, {"g": ("g_time", "g_mag", "g_err"), "r": ("r_time", "r_mag", "r_err")}
+)
+```
+
+A row whose time or value is missing in a band is not an observation of that band and
+is left out of it, so the bands come out with their own lengths. A band that names no
+error column is unweighted.
 
 :::{note}
 **Headerless files** — OGLE `.dat` photometry (and some raw ASAS-3 dumps) have no column

@@ -52,6 +52,11 @@ Jointly model several filters of the same star: three GLS models, pooled fold st
 bootstrap false-alarm probabilities, and alias checks.
 :::
 
+:::{grid-item-card} {doc}`gaia`
+Read Gaia DR4 (and DR3) epoch photometry straight from the archive's files, search it
+over a range that suits Gaia's sampling, and name the scanning law's aliases.
+:::
+
 :::{grid-item-card} {doc}`interop`
 Run a search straight over nested-pandas / lsdb survey catalogs — row-wise, or
 partition-wise with one GPU engine per partition.

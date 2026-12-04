@@ -6,6 +6,54 @@ All notable changes to cuPeriod are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+#### Gaia DR4 epoch photometry
+
+- **Gaia epoch-photometry reader** (`cuperiod.read_gaia_epoch_photometry`,
+  `cuperiod.iter_gaia_epoch_photometry`, module `cuperiod.surveys.gaia`). Reads the
+  Gaia archive's DataLink files into `G`/`BP`/`RP` multi-band light curves: DR4's
+  one-row-per-transit table with per-band columns and per-band times, in both DataLink
+  structures (one VOTable per source with `source_id` as a PARAM, or one table for many
+  sources). It also reads `.zip` downloads, folders, globs, tables, astroquery's
+  `Gaia.load_data` dictionary, and the DR3 flat and array layouts. Times become BJD_TDB
+  (IAU 2006 TCB->TDB; `time="bjd_tcb"` or `"gaia"` keep TCB). Points without a
+  measurement are dropped, and `reject=` chooses the flag policy: DR3 variability
+  rejections by default; DR4 photometric-processing exclusions on request. Batch runs
+  are keyed by `source_id`.
+- **ESA's DR4 epoch-error renormalisation, bundled and on by default.** cuPeriod ships
+  unmodified copies of ESA's coefficient tables (G per transit, BP, RP; ESA/Gaia/DPAC/CU5,
+  under the Gaia data licence, with ESA's readme and a provenance notice in
+  `cuperiod/surveys/data/`). The Gaia readers apply them to DR4 data unless
+  `error_renormalisation=None`, and record `meta["errors_renormalised"]`.
+  `GaiaErrorRenormalisation.read` loads a newer ESA archive in their place.
+- **Survey search ceilings.** A light curve may carry
+  `meta["default_maximum_frequency"]`, and every method's automatic grid stops there
+  unless the settings set `maximum_frequency` or `nyquist_factor`. Gaia light curves
+  carry 25 c/d. GLS's astropy-style ceiling, `5 N / (2 baseline)`, is about 0.2 c/d for
+  Gaia sampling and would search no period under four days.
+- **Gaia scanning-law aliases in `alias_diagnostics`** (`sampling="auto"|"ground"|"gaia"`).
+  On Gaia light curves the window is measured to 16.5 c/d. Its peaks are named
+  `gaia-spin` (the 4.002 c/d spin comb, strongest at 12 and 16 c/d) and `gaia-scan`
+  (revisits and the 63-day precession beating with the year), with one peak per spin
+  lobe. The labels come from the window measured on 456 Gaia DR3 sources.
+  `AliasReport.sampling` records the choice.
+
+#### Inputs
+
+- `MultiBandLightCurve.from_wide` builds a multi-band light curve from a table that keeps
+  each band in its own columns (`g_time, g_mag, g_err, r_time, ...`).
+- VOTable files (`.xml`, `.vot`, `.votable`, optionally compressed) are read by
+  `LightCurve.from_file`/`MultiBandLightCurve.from_file`, folder scans, the CLI and the
+  GUI.
+
+### Changed
+
+- `alias_diagnostics(window_max_frequency=None)` is the new default: 5.5 c/d, as before,
+  for ground-based sampling, and 16.5 c/d for Gaia sampling.
+- A column-resolution error on a Gaia epoch-photometry table now names
+  `read_gaia_epoch_photometry`.
+
 ## [1.3.0] - 2026-10-27
 
 Everything below is measured against 1.2.0. Interactive pre-whitening (sessions,

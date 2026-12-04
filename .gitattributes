@@ -1,0 +1,5 @@
+# ESA's Gaia DR4 tables ship byte-for-byte as ESA published them (checksums in
+# src/cuperiod/surveys/data/NOTICE.md, checked by the tests): no newline conversion,
+# whatever core.autocrlf says.
+src/cuperiod/surveys/data/*.csv -text
+src/cuperiod/surveys/data/ESA-README.txt -text

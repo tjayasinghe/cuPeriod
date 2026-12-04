@@ -114,6 +114,8 @@ being diagnosed", on both objective senses. Harmonics and subharmonics are liste
 never make a result `ambiguous` — `2f` is expected structure in any non-sinusoidal signal.
 Omit the light curve and the classic ground-based suspects (sidereal day, solar day,
 synodic month, year) stand in for a measured window. See {class}`~cuperiod.AliasReport`.
+Gaia light curves get Gaia's own labels (`gaia-spin`, `gaia-scan`) automatically, or
+pass `sampling="gaia"` (see {doc}`gaia`).
 A `frequency=` to diagnose must be finite and inside the periodogram's range (else
 `ValueError`); a run shorter than `2 / window_max_frequency` simply has no measurable
 window peaks; and a predicted alias is never matched to the diagnosed peak itself.

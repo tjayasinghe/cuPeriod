@@ -37,7 +37,7 @@ from typing import Any
 
 from pydantic_settings import BaseSettings
 
-from cuperiod.api import _multiband_grid
+from cuperiod.api import _multiband_grid, _single_grid
 from cuperiod.batch.io import (
     InputItem,
     csv_safe,
@@ -204,7 +204,7 @@ def _compute_one(
     else:
         raise_if_unusable(lc, method.name)
         single = lc.in_domain(method.natural_domain) if method.natural_domain else lc
-        g = grid if grid is not None else method.default_grid(single, settings)
+        g = grid if grid is not None else _single_grid(method, single, settings)
         pg = method.power(g, single, settings, backend, engine=engine)
     # As cup.periodogram does: the settings' peak fields (n_peaks, separations, alias
     # tolerance, downsample_points) become the result's defaults.

@@ -72,6 +72,10 @@ independent implementations.
   nested-pandas / lsdb light curves — one row per object, epochs in a nested column — with
   no flattening or `groupby`. A partition tier reuses **one GPU engine** across every
   object in a dask partition, with verified column presets for ZTF and Rubin DP1.
+- **Gaia DR4, straight from the archive.** `read_gaia_epoch_photometry` reads DataLink
+  files (single- or multi-source, zipped, DR4 or DR3) into G/BP/RP light curves in
+  BJD_TDB, applies ESA's error renormalisation, and searches them over a range Gaia's
+  sampling supports. Alias reports name the aliases of Gaia's scanning law.
 - **Alias-checked periods.** `alias_diagnostics` measures the sampling's spectral window,
   predicts the alias family it implies, scores each competitor against the peak you got,
   and says plainly when the period is ambiguous.
@@ -237,6 +241,20 @@ DR22, ZTF alerts, and Rubin DP1 object/DIA photometry; a failed object yields Na
 than aborting the run. See the
 [interop guide](https://cuperiod.readthedocs.io/en/latest/guide/interop.html).
 
+### Gaia epoch photometry
+
+```python
+lc = cup.read_gaia_epoch_photometry("EPOCH_PHOTOMETRY-Gaia DR4 4111834567779557376.xml")
+pg = cup.periodogram(lc, "GLS")                    # G/BP/RP jointly, up to 25 c/d
+print(cup.alias_diagnostics(pg, lc).summary())     # gaia-spin / gaia-scan aliases
+
+summary = cup.batch_periodograms(                  # a whole DataLink download,
+    cup.iter_gaia_epoch_photometry("datalink.zip"), "GLS", sink="gaia.parquet"
+)                                                  # keyed by source_id
+```
+
+See the [Gaia guide](https://cuperiod.readthedocs.io/en/latest/guide/gaia.html).
+
 ### Backends
 
 `backend="auto"` (default) uses the GPU when available and falls back to CPU. Force a path
@@ -395,3 +413,8 @@ reproducibility — `cuperiod.__version__` reports it.
 ## License
 
 GPL-3.0-or-later.
+
+cuPeriod also ships ESA's Gaia DR4 coefficients for photometric error renormalisation
+(`src/cuperiod/surveys/data/`, unmodified). They are ESA data under the
+[Gaia data licence](https://www.cosmos.esa.int/web/gaia-users/license), credited to
+ESA/Gaia/DPAC/CU5, not GPL-licensed; see `NOTICE.md` in that folder.

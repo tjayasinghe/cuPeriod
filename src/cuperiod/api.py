@@ -31,6 +31,16 @@ from cuperiod.methods.base import (
     select_settings,
 )
 
+#: Key of a light curve's ``meta`` under which a survey reader (see
+#: :mod:`cuperiod.surveys`) gives the highest trial frequency, in cycles/day, that its
+#: sampling deserves. A method's *automatic* grid stops there instead of at its own
+#: rule of thumb, which can be badly wrong for sparse survey cadences: astropy's
+#: ``nyquist_factor * N / (2 * baseline)`` ceiling, which GLS follows, is about
+#: 0.2 c/d for a Gaia light curve (a few hundred transits over 5.5 years), so no
+#: period under four days would be searched. Settings that set ``maximum_frequency``
+#: or ``nyquist_factor`` explicitly, and an explicit ``grid=``, still win.
+SURVEY_MAXIMUM_FREQUENCY_KEY = "default_maximum_frequency"
+
 #: Median of an unlabelled ``(t, y, dy)`` tuple inside which ``y`` looks like a
 #: normalised flux rather than a magnitude (see :func:`_warn_flux_tuple`).
 _NORMALISED_FLUX_RANGE = (0.5, 1.5)
@@ -192,13 +202,47 @@ def _warn_flux_tuple(
         )
 
 
+def grid_settings(
+    data: LightCurve | MultiBandLightCurve, settings: BaseSettings
+) -> BaseSettings:
+    """The settings a method's automatic grid is built with for ``data``.
+
+    ``settings`` itself, unless ``data.meta`` carries a survey's default ceiling
+    (:data:`SURVEY_MAXIMUM_FREQUENCY_KEY`) and the settings leave the ceiling to the
+    method: then a copy with ``maximum_frequency`` set to it. A settings class
+    without a ``maximum_frequency`` field (BLS and TLS search periods) is returned
+    unchanged, and so are settings that set ``maximum_frequency`` or
+    ``nyquist_factor``.
+    """
+    hint = data.meta.get(SURVEY_MAXIMUM_FREQUENCY_KEY) if data.meta else None
+    if hint is None:
+        return settings
+    if "maximum_frequency" not in type(settings).model_fields:
+        return settings
+    if getattr(settings, "maximum_frequency", None) is not None:
+        return settings
+    if "nyquist_factor" in settings.model_fields_set:
+        return settings
+    minimum = getattr(settings, "minimum_frequency", None)
+    if minimum is not None and minimum >= float(hint):
+        return settings
+    return settings.model_copy(update={"maximum_frequency": float(hint)})
+
+
 def _multiband_grid(
     method: PeriodogramMethod, mblc: MultiBandLightCurve, settings: BaseSettings
 ) -> GridSpec:
     """Build a method's default grid from a multi-band stacked baseline."""
     time, value, error, _ = mblc.finite().stacked()
     synthetic = LightCurve.from_arrays(time, value, error)
-    return method.default_grid(synthetic, settings)
+    return method.default_grid(synthetic, grid_settings(mblc, settings))
+
+
+def _single_grid(
+    method: PeriodogramMethod, lc: LightCurve, settings: BaseSettings
+) -> GridSpec:
+    """Build a method's default grid for one light curve (survey ceiling honoured)."""
+    return method.default_grid(lc, grid_settings(lc, settings))
 
 
 def _run_one(
@@ -222,7 +266,7 @@ def _run_one(
     else:
         single = lc.in_domain(method.natural_domain) if method.natural_domain else lc
         raise_if_unusable(single, method.name)
-        g = grid or method.default_grid(single, settings)
+        g = grid or _single_grid(method, single, settings)
         pg = method.power(g, single, settings, resolved_backend, engine=None)
     # The settings' peak-selection and stored-spectrum fields (n_peaks,
     # peak_separation_rayleigh, alias_freq_tolerance, harmonic_max, downsample_points)

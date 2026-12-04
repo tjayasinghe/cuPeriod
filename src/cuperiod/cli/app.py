@@ -260,7 +260,7 @@ def run(
         ...,
         exists=True,
         dir_okay=False,
-        help="Light-curve file (CSV/ECSV/FITS/Parquet).",
+        help="Light-curve file (CSV/ECSV/FITS/Parquet/VOTable).",
     ),
     method: str = typer.Option("GLS", "--method", "-m", help="Methods (comma-sep)."),
     backend: str = typer.Option("auto", help="auto | cpu | gpu | concrete backend."),
@@ -454,7 +454,7 @@ def prewhiten(
         ...,
         exists=True,
         dir_okay=False,
-        help="Light-curve file (CSV/ECSV/FITS/Parquet).",
+        help="Light-curve file (CSV/ECSV/FITS/Parquet/VOTable).",
     ),
     backend: str | None = typer.Option(
         None,
@@ -930,7 +930,7 @@ def pdot(
         ...,
         exists=True,
         dir_okay=False,
-        help="Light-curve file (CSV/ECSV/FITS/Parquet).",
+        help="Light-curve file (CSV/ECSV/FITS/Parquet/VOTable).",
     ),
     period: float | None = typer.Option(
         None, "--period", help="Window center in days (None = seed from a first run)."

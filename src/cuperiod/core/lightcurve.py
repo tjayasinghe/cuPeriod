@@ -4,7 +4,7 @@ These are the universal inputs to every periodogram. A :class:`LightCurve` holds
 finite-or-not time/value/error arrays of a single band; a :class:`MultiBandLightCurve`
 groups several bands (filters) of the *same* star for the multi-band methods. Both
 ingest from raw arrays, a pandas ``DataFrame``, an astropy/pyarrow table, or a file
-(CSV/ECSV/FITS/Parquet) with frictionless column mapping (:class:`ColumnMap`).
+(CSV/ECSV/FITS/Parquet/VOTable) with frictionless column mapping (:class:`ColumnMap`).
 
 The time origin is deliberately *not* shifted here — periodograms are invariant to it
 and each method references times to their own minimum internally for numerical
@@ -165,10 +165,11 @@ class LightCurve:
         domain: Domain | str | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> LightCurve:
-        """Build from a CSV/ECSV/FITS/Parquet file with column auto-detection.
+        """Build from a CSV/ECSV/FITS/Parquet/VOTable file with column auto-detection.
 
-        The format follows the extension; a trailing ``.gz``/``.bz2``/``.xz``
-        compression suffix is looked through (``star.fits.gz`` is FITS).
+        The format follows the extension (``.xml``/``.vot``/``.votable`` are
+        VOTables, of which the first table is read); a trailing ``.gz``/``.bz2``/
+        ``.xz`` compression suffix is looked through (``star.fits.gz`` is FITS).
         """
         names, getter = _read_table_file(Path(path))
         base_meta = {"source": str(path), **dict(meta or {})}
@@ -438,8 +439,8 @@ class MultiBandLightCurve:
         Parameters
         ----------
         path : str or Path
-            CSV/ECSV/FITS/Parquet/ASCII file (optionally ``.gz``/``.bz2``/``.xz``
-            compressed) with a band/filter column and shared time/value/error
+            CSV/ECSV/FITS/Parquet/VOTable/ASCII file (optionally ``.gz``/``.bz2``/
+            ``.xz`` compressed) with a band/filter column and shared time/value/error
             columns.
         band_column : str, optional
             Band column name; auto-detected from the standard filter-column names
@@ -460,6 +461,84 @@ class MultiBandLightCurve:
         table = _read_table_object(Path(path))
         base_meta = {"source": str(path), **dict(meta or {})}
         return cls._from_table_object(table, band_column, columns, domain, base_meta)
+
+    @classmethod
+    def from_wide(
+        cls,
+        table: Any,
+        bands: Mapping[str, ColumnMap | tuple[str, ...]],
+        *,
+        domain: Domain | str | None = None,
+        meta: Mapping[str, Any] | None = None,
+    ) -> MultiBandLightCurve:
+        """Build from one *wide* table that holds each band in its own columns.
+
+        A wide table has one row per epoch (a visit, a transit) and a separate set of
+        columns per band -- ``g_time, g_mag, g_err, r_time, r_mag, r_err`` -- rather
+        than the long format :meth:`from_dataframe` splits on a band column. Gaia's
+        epoch photometry (``g_obs_time``, ``bp_flux``, ...) is the common example.
+
+        Parameters
+        ----------
+        table : table-like
+            The wide table: a pandas ``DataFrame``, an astropy or pyarrow table, or a
+            ``{column: array}`` mapping.
+        bands : Mapping[str, ColumnMap or tuple]
+            Band label -> that band's columns, in output order: a :class:`ColumnMap`
+            with ``time`` and ``value`` (and optionally ``error``) set, or the tuple
+            ``(time, value)`` / ``(time, value, error)``. Every band must name its
+            columns explicitly: in a wide table every band would auto-detect the
+            same ones. A band that names no error column is unweighted.
+        domain : Domain or str, optional
+            Brightness domain of every band. When omitted it is inferred per band
+            from the value-column name (as :meth:`ColumnMap.resolve` does), and the
+            bands must agree.
+        meta : Mapping, optional
+            Metadata of the multi-band light curve.
+
+        Returns
+        -------
+        MultiBandLightCurve
+            One band per entry of ``bands``. A row whose time or value is missing
+            for a band (NaN, null, masked) is not an observation in that band and is
+            left out of it, so bands observed on different rows come out with their
+            own lengths; a band with no observation at all comes out empty.
+
+        Raises
+        ------
+        ValueError
+            If ``bands`` is empty, or a band does not name its time and value
+            columns, or the bands resolve to different domains.
+        ColumnResolutionError
+            If a named column is not in the table.
+
+        Examples
+        --------
+        >>> mb = MultiBandLightCurve.from_wide(                     # doctest: +SKIP
+        ...     df, {"g": ("g_time", "g_mag", "g_err"),
+        ...          "r": ("r_time", "r_mag", "r_err")})
+        """
+        if not bands:
+            raise ValueError("from_wide needs at least one band")
+        names, getter = _adapt_table(table)
+        out: dict[str, LightCurve] = {}
+        for label, spec in bands.items():
+            cmap = _wide_band_columns(str(label), spec)
+            resolved = cmap.resolve(names, domain=domain)
+            if cmap.error is None:
+                # resolve() would auto-detect an error column, and in a wide table a
+                # generic "err" belongs to no band in particular.
+                resolved = replace(resolved, error=None)
+            whole = LightCurve._from_resolved(getter, resolved, {"band": str(label)})
+            observed = np.isfinite(whole.time) & np.isfinite(whole.value)
+            out[str(label)] = whole if observed.all() else LightCurve(
+                time=whole.time[observed],
+                value=whole.value[observed],
+                error=None if whole.error is None else whole.error[observed],
+                domain=whole.domain,
+                meta=whole.meta,
+            )
+        return cls(bands=out, meta=dict(meta or {}))
 
     @classmethod
     def _from_table_object(
@@ -646,6 +725,32 @@ def raise_if_unusable(data: LightCurve | MultiBandLightCurve, label: str) -> Non
         raise InsufficientDataError(f"{label}: {reason}")
 
 
+def _wide_band_columns(label: str, spec: ColumnMap | tuple[str, ...]) -> ColumnMap:
+    """One band's explicit columns for :meth:`MultiBandLightCurve.from_wide`."""
+    if isinstance(spec, ColumnMap):
+        cmap = spec
+    elif isinstance(spec, (tuple, list)) and len(spec) in (2, 3):
+        cmap = ColumnMap(
+            time=spec[0], value=spec[1], error=spec[2] if len(spec) == 3 else None
+        )
+    else:
+        raise TypeError(
+            f"band {label!r}: give a ColumnMap or a (time, value[, error]) tuple, "
+            f"not {spec!r}"
+        )
+    if cmap.time is None or cmap.value is None:
+        raise ValueError(
+            f"band {label!r} must name its time and value columns: in a wide table "
+            "every band would auto-detect the same ones"
+        )
+    if cmap.band is not None:
+        raise ValueError(
+            f"band {label!r}: a wide table has no band column (ColumnMap.band must "
+            "be None); its bands are the keys of `bands`"
+        )
+    return cmap
+
+
 #: Band labels quoted by the pooled-band warning before it elides the rest.
 _MAX_LISTED_LABELS = 5
 
@@ -714,6 +819,9 @@ def _adapt_table(obj: Any) -> tuple[list[str], Callable[[str], Any]]:
 #: Compression suffixes looked through when choosing a reader by extension.
 _COMPRESSION_SUFFIXES = frozenset({".gz", ".bz2", ".xz"})
 _FITS_SUFFIXES = frozenset({".fits", ".fit", ".fts", ".fz"})
+#: VOTable suffixes: archive services (the Gaia archive's DataLink, VizieR, IRSA)
+#: serve VOTables, by default as ``.xml``.
+_VOTABLE_SUFFIXES = frozenset({".xml", ".vot", ".votable"})
 
 
 def _format_suffix(path: Path) -> str:
@@ -770,6 +878,11 @@ def _read_table_object(path: Path) -> Any:
         # astropy decompresses .gz/.bz2 itself; dispatching on the last suffix
         # alone sent star.fits.gz to the ASCII reader.
         return Table.read(path, format="fits")
+    if suffix in _VOTABLE_SUFFIXES:
+        # The first table of the file (astropy decompresses .gz/.bz2/.xz itself).
+        # PARAM elements are not columns and are not kept here; the Gaia reader
+        # (cuperiod.surveys.gaia) parses them itself.
+        return Table.read(path, format="votable")
     if suffix in {".csv"}:
         return _without_bom(Table.read(path, format="ascii.csv"))
     if suffix in {".ecsv"}:

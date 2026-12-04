@@ -150,6 +150,7 @@ guide/prewhitening
 guide/interactive-prewhitening
 guide/period-change
 guide/multiband
+guide/gaia
 guide/interop
 guide/batch
 guide/cli

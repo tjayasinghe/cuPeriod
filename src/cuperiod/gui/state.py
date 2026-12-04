@@ -112,7 +112,7 @@ PROJECT_FILTER: Final = "cuPeriod projects (*.cupw.json);;All files (*)"
 #: its compression suffix, which the reader looks through.
 LIGHT_CURVE_FILTER: Final = (
     "Light curves (*.csv *.ecsv *.fits *.fit *.fts *.fz *.parquet *.pq *.tsv *.tab "
-    "*.dat *.txt *.gz *.bz2 *.xz);;All files (*)"
+    "*.dat *.txt *.xml *.vot *.votable *.gz *.bz2 *.xz);;All files (*)"
 )
 
 #: How long the lazy pre-whitening preview waits after the last trigger (D22).

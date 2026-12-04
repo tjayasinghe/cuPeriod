@@ -62,6 +62,7 @@ _PARQUET_SUFFIXES = frozenset({".parquet", ".pq"})
 #: does not apply to. Everything else is read as a plain-text table.
 _STRUCTURED_SUFFIXES = frozenset(
     {".parquet", ".pq", ".fits", ".fit", ".fts", ".fz", ".ecsv"}
+    | {".xml", ".vot", ".votable"}
 )
 
 #: Compressed files are read whole by their reader; the preview cannot peek into them.

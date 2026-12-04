@@ -140,6 +140,10 @@ from cuperiod.prewhiten import (
     spacing_spectrum,
     spectral_window,
 )
+from cuperiod.surveys.gaia import (
+    iter_gaia_epoch_photometry,
+    read_gaia_epoch_photometry,
+)
 
 try:
     __version__ = _version("cuperiod")
@@ -250,6 +254,7 @@ __all__ = [
     "get_method",
     "gpu_info",
     "identify_combinations",
+    "iter_gaia_epoch_photometry",
     "list_methods",
     "log_period_grid",
     "method_names",
@@ -259,6 +264,7 @@ __all__ = [
     "periodogram",
     "phase_track",
     "prewhiten",
+    "read_gaia_epoch_photometry",
     "pseudo_nyquist_frequency",
     "regular_cadence_nyquist",
     "running_median",

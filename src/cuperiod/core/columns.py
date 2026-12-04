@@ -190,6 +190,22 @@ class ResolvedColumns:
     domain: Domain
 
 
+#: Columns only Gaia epoch photometry has (DR4, and the DR3 bulk files). Its bands sit
+#: in separate columns, which no column map can read; the resolution errors point to
+#: the dedicated reader instead.
+_GAIA_EPOCH_COLUMNS: Final = frozenset({"g_obs_time", "g_transit_time"})
+
+
+def _survey_hint(available: list[str]) -> str:
+    """A pointer to a dedicated reader when the table is a known survey product."""
+    if _GAIA_EPOCH_COLUMNS & {col.lower() for col in available}:
+        return (
+            " This looks like Gaia epoch photometry, which keeps each band in its own "
+            "columns: read it with cuperiod.read_gaia_epoch_photometry(...)."
+        )
+    return ""
+
+
 def _match(role: str, explicit: str | None, candidates: tuple[str, ...],
            available: list[str], lower_to_actual: dict[str, str]) -> str | None:
     """Resolve one role to an actual column name, or ``None`` if optional & absent.
@@ -340,12 +356,14 @@ class ColumnMap:
                 "could not resolve a time column; pass "
                 "ColumnMap(time=...) explicitly. Available columns: "
                 f"{available}"
+                + _survey_hint(available)
             )
         if value is None:
             raise ColumnResolutionError(
                 "could not resolve a value (magnitude/flux) column; pass "
                 "ColumnMap(value=...) explicitly. Available columns: "
                 f"{available}"
+                + _survey_hint(available)
             )
         inferred = infer_domain(value)
         if (
