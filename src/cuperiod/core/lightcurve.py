@@ -170,6 +170,19 @@ class LightCurve:
         The format follows the extension (``.xml``/``.vot``/``.votable`` are
         VOTables, of which the first table is read); a trailing ``.gz``/``.bz2``/
         ``.xz`` compression suffix is looked through (``star.fits.gz`` is FITS).
+
+        A VOTable's columns are named after its FIELD ``name`` attributes. A VOTable
+        whose data are not inline (``<STREAM href=...>``) is refused rather than
+        fetched, and a service's error document (``QUERY_STATUS="ERROR"``) raises
+        the service's message; both raise :class:`~cuperiod.VOTableError`
+        (a ``ValueError``). A result the service cut short
+        (``QUERY_STATUS="OVERFLOW"``) is read with a warning.
+
+        Without ``columns``, a table that looks like Gaia epoch photometry or
+        astrometry is read as before but with a warning naming the dedicated reader
+        (:func:`cuperiod.read_gaia_epoch_photometry`), since this generic read keeps
+        Gaia's own time scale, ignores its quality flags and sets no Gaia search
+        ceiling.
         """
         names, getter = _read_table_file(Path(path))
         base_meta = {"source": str(path), **dict(meta or {})}
@@ -203,7 +216,15 @@ class LightCurve:
         meta: Mapping[str, Any] | None,
     ) -> LightCurve:
         resolved = (columns or ColumnMap()).resolve(names, domain=domain)
-        if resolved.band is not None:
+        product = _gaia_epoch_product(names) if columns is None else None
+        if product is not None:
+            # The Gaia warning names the pooling too; the generic one would point to
+            # the band split, which is no better for Gaia.
+            pooled = resolved.band is not None and (
+                len(_band_codes(getter(resolved.band))[1]) > 1
+            )
+            _warn_gaia_layout(product, pooled=pooled)
+        elif resolved.band is not None:
             _warn_pooled_bands(resolved.band, getter(resolved.band))
         return cls._from_resolved(getter, resolved, meta)
 
@@ -475,8 +496,14 @@ class MultiBandLightCurve:
 
         A wide table has one row per epoch (a visit, a transit) and a separate set of
         columns per band -- ``g_time, g_mag, g_err, r_time, r_mag, r_err`` -- rather
-        than the long format :meth:`from_dataframe` splits on a band column. Gaia's
-        epoch photometry (``g_obs_time``, ``bp_flux``, ...) is the common example.
+        than the long format :meth:`from_dataframe` splits on a band column.
+
+        Gaia's epoch photometry (``g_obs_time``, ``bp_flux``, ...) has this shape, but
+        read it with :func:`cuperiod.read_gaia_epoch_photometry` instead: that reader
+        also converts Gaia's times to BJD, applies its quality flags and error
+        renormalisation, and sets the search ceiling Gaia's sparse sampling needs.
+        Built here, a Gaia table gets none of that, and a period search on it misses
+        periods shorter than a few days.
 
         Parameters
         ----------
@@ -560,6 +587,9 @@ class MultiBandLightCurve:
                 "could not resolve a band column; pass band_column=... "
                 f"or ColumnMap(band=...). Available columns: {names}"
             )
+        product = _gaia_epoch_product(names) if columns is None else None
+        if product is not None:
+            _warn_gaia_layout(product, pooled=False)
         codes, labels = _band_codes(getter(resolved.band))
         n_missing = int(np.count_nonzero(codes < 0))
         if not labels:
@@ -785,6 +815,63 @@ def _warn_pooled_bands(column_name: str, column: Any) -> None:
     )
 
 
+def _gaia_epoch_product(names: list[str]) -> str | None:
+    """``"photometry"`` or ``"astrometry"`` for a Gaia epoch table, else ``None``.
+
+    The generic loaders read a Gaia DataLink or archive table (the DR3 flat epoch
+    photometry above all) without complaint, but wrongly for Gaia; this names the
+    product so they can say so. The detectors live with the dedicated readers.
+    """
+    # Imported here: cuperiod.surveys imports this module.
+    from cuperiod.surveys.gaia import looks_like_gaia_epoch_photometry
+    from cuperiod.surveys.gaia_astrometry import looks_like_gaia_epoch_astrometry
+
+    if looks_like_gaia_epoch_astrometry(names):
+        return "astrometry"
+    if looks_like_gaia_epoch_photometry(names):
+        return "photometry"
+    return None
+
+
+def _gaia_layout_message(product: str, *, pooled: bool) -> str:
+    """What a generic read of a Gaia epoch ``product`` gets wrong, and the reader to
+    use instead (the text of :func:`_warn_gaia_layout`)."""
+    if product == "astrometry":
+        return (
+            "this table looks like Gaia epoch astrometry (one-dimensional along-scan "
+            "positions of a source), which is not a light curve: its times stay on "
+            "Gaia's own scale (BJD(TCB) - 2455197.5) and its quality flags are "
+            "ignored. Read it with cuperiod.read_gaia_epoch_astrometry(...) and "
+            "search it with cuperiod.astrometric_periodogram(...)."
+        )
+    pooling = ", its G, BP and RP rows are pooled into one curve" if pooled else ""
+    return (
+        "this table looks like Gaia epoch photometry, which this generic reader takes "
+        "as plain columns: its times stay on Gaia's own scale (BJD(TCB) - 2455197.5), "
+        f"its quality flags (rejected_by_variability and the like) are ignored{pooling}"
+        ", and no search ceiling suited to Gaia's sparse sampling is set, so a period "
+        "search misses periods shorter than a few days. Read it with "
+        "cuperiod.read_gaia_epoch_photometry(...), which converts the times, applies "
+        "the flags and sets that ceiling."
+    )
+
+
+def _warn_gaia_layout(product: str, *, pooled: bool) -> None:
+    """Warn that a generic loader is reading a Gaia epoch table (see
+    :func:`_gaia_layout_message`).
+
+    Only a read without an explicit :class:`ColumnMap` warns: whoever names the
+    columns has chosen this route. The light curve itself is what it always was,
+    since flat Gaia tables (DR3 CSVs) have long been loaded this way.
+    """
+    warnings.warn(
+        _gaia_layout_message(product, pooled=pooled),
+        UserWarning,
+        # Reached from from_file, from_dataframe, to_input and the batch loaders.
+        stacklevel=_user_stacklevel(),
+    )
+
+
 # --- table adapters ----------------------------------------------------------
 
 
@@ -879,10 +966,17 @@ def _read_table_object(path: Path) -> Any:
         # alone sent star.fits.gz to the ASCII reader.
         return Table.read(path, format="fits")
     if suffix in _VOTABLE_SUFFIXES:
-        # The first table of the file (astropy decompresses .gz/.bz2/.xz itself).
-        # PARAM elements are not columns and are not kept here; the Gaia reader
-        # (cuperiod.surveys.gaia) parses them itself.
-        return Table.read(path, format="votable")
+        # The first table of the file, columns named by FIELD name, its PARAMs in
+        # .meta. read_votable refuses data referenced by URL or path, and raises the
+        # service's own message for a TAP/DataLink error document.
+        from cuperiod.core.votable import VOTableError, read_votable
+
+        tables = read_votable(path)
+        if not tables:
+            raise VOTableError(f"{path}: the VOTable holds no table")
+        first = tables[0]
+        first.table.meta.update(first.params)
+        return first.table
     if suffix in {".csv"}:
         return _without_bom(Table.read(path, format="ascii.csv"))
     if suffix in {".ecsv"}:

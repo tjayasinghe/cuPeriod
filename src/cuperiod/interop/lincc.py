@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 from pydantic_settings import BaseSettings
 
-from cuperiod.api import _multiband_grid
+from cuperiod.api import _multiband_grid, _single_grid
 from cuperiod.core.backend import is_gpu_selector
 from cuperiod.core.columns import ColumnMap, Domain, coerce_domain, infer_domain
 from cuperiod.core.errors import ColumnResolutionError
@@ -499,7 +499,7 @@ class _Kernel:
             single = (
                 lc.in_domain(method.natural_domain) if method.natural_domain else lc
             )
-            grid = self.grid or method.default_grid(single, settings)
+            grid = self.grid or _single_grid(method, single, settings)
             pg = method.power(grid, single, settings, backend, engine=engine)
         return pg.with_peak_defaults(settings)
 

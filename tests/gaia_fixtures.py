@@ -15,6 +15,7 @@ fields of view 106.5 minutes apart.
 from __future__ import annotations
 
 import io
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -143,8 +144,18 @@ def gaia_table(sources: Sequence[dict[str, np.ndarray]]):
     return Table(merged)
 
 
-def dr3_flat_table(columns: dict[str, np.ndarray], *, reject_every: int = 0):
-    """The DR3 archive's flat layout: one row per (transit, band)."""
+def dr3_flat_table(
+    columns: dict[str, np.ndarray],
+    *,
+    reject_every: int = 0,
+    photometry_reject: dict[str, set[int]] | None = None,
+):
+    """The DR3 archive's flat layout: one row per (transit, band).
+
+    ``photometry_reject`` maps a band label (``"G"``, ``"BP"``, ``"RP"``) to the
+    transit indices whose row sets ``rejected_by_photometry``.
+    """
+    flagged = photometry_reject or {}
     from astropy.table import Table
 
     rows: dict[str, list] = {k: [] for k in (
@@ -163,7 +174,7 @@ def dr3_flat_table(columns: dict[str, np.ndarray], *, reject_every: int = 0):
             rows["flux"].append(float(columns[f"{band}_flux"][i]))
             rows["flux_error"].append(float(columns[f"{band}_flux_error"][i]))
             rows["flux_over_error"].append(float(columns[f"{band}_flux_over_error"][i]))
-            rows["rejected_by_photometry"].append(False)
+            rows["rejected_by_photometry"].append(i in flagged.get(label, ()))
             rows["rejected_by_variability"].append(
                 bool(reject_every and i % reject_every == 0)
             )
@@ -172,8 +183,17 @@ def dr3_flat_table(columns: dict[str, np.ndarray], *, reject_every: int = 0):
     return Table(rows)
 
 
-def dr3_array_table(sources: Sequence[dict[str, np.ndarray]]):
-    """The DR3 bulk layout: one row per source, per-transit arrays in each cell."""
+def dr3_array_table(
+    sources: Sequence[dict[str, np.ndarray]],
+    *,
+    photometry_reject: dict[str, set[int]] | None = None,
+):
+    """The DR3 bulk layout: one row per source, per-transit arrays in each cell.
+
+    With ``photometry_reject`` the table gets DR3's ``photometry_flag_<ccd>_reject``
+    columns (``ccd`` in ``af1``-``af9``, ``bp``, ``rp``), set at the transit indices
+    given for each (the same in every source).
+    """
     from astropy.table import Table
 
     def cells(name: str) -> np.ndarray:
@@ -199,4 +219,49 @@ def dr3_array_table(sources: Sequence[dict[str, np.ndarray]]):
         for i, src in enumerate(sources):
             flags[i] = np.zeros(src["g_obs_time"].size, dtype=bool)
         data[f"variability_flag_{band}_reject"] = flags
+    if photometry_reject is not None:
+        ccds = [f"af{k}" for k in range(1, 10)] + ["bp", "rp"]
+        for ccd in ccds:
+            flags = np.empty(len(sources), dtype=object)
+            for i, src in enumerate(sources):
+                cell = np.zeros(src["g_obs_time"].size, dtype=bool)
+                cell[sorted(photometry_reject.get(ccd, ()))] = True
+                flags[i] = cell
+            data[f"photometry_flag_{ccd}_reject"] = flags
     return Table(data)
+
+
+# --- ESA's error-renormalisation tables, in their archive's layout -------------------
+
+#: Coefficient rows per ESA file: (magnitude column, [(bin centre, extra e-/s), ...]).
+COEFFICIENT_ROWS = {
+    "Gfov": ("gfov_mag", [(13.0, 40.0), (15.0, 20.0), (17.0, 10.0)]),
+    "Bp": ("bp_mag", [(13.0, 90.0), (15.0, 60.0), (17.0, 50.0)]),
+    "Rp": ("rp_mag", [(13.0, 80.0), (15.0, 55.0), (17.0, 45.0)]),
+    "Gccd": ("gccd_mag", [(13.0, 1.0)]),
+}
+
+
+def write_coefficients(
+    folder: Path, rows: dict[str, tuple[str, list[tuple[float, float]]]] | None = None
+) -> Path:
+    """Write made-up coefficient tables as ESA lays them out: the CSVs in ``folder``
+    and a zip of them (with macOS junk) beside it, whose path is returned."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, (mag, pairs) in (rows or COEFFICIENT_ROWS).items():
+        lines = [f"{mag},AdditionalFluxError,{mag}_lo,{mag}_hi"]
+        lines += [f"{m},{e},{m - 0.25},{m + 0.25}" for m, e in pairs]
+        (folder / f"AdditionalErrors{name}.csv").write_text("\n".join(lines) + "\n")
+    archive = folder.parent / f"{folder.name}.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(folder.iterdir()):
+            zf.write(file, f"dr4-coefficients/{file.name}")
+        zf.writestr("__MACOSX/dr4-coefficients/._AdditionalErrorsBp.csv", b"\x00")
+    return archive
+
+
+def isolate_renormalisation(monkeypatch, cache: Path) -> None:
+    """Point cuPeriod's cache at ``cache`` and unset CUPERIOD_GAIA_RENORMALISATION, so
+    ``error_renormalisation="auto"`` sees neither the user's cache nor their setting."""
+    monkeypatch.setenv("CUPERIOD_CACHE_DIR", str(cache))
+    monkeypatch.delenv("CUPERIOD_GAIA_RENORMALISATION", raising=False)

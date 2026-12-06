@@ -417,6 +417,20 @@ def _without_absent(
     return sub, pinned
 
 
+def _gaia_note(table: Any, names: list[str], curve: LoadedCurve) -> str | None:
+    """What reading ``table`` generically gets wrong if it is a Gaia epoch table."""
+    product = _lightcurve._gaia_epoch_product(names)
+    if product is None:
+        return None
+    pooled = False
+    if isinstance(curve, LightCurve):
+        resolved = _resolve(table, None, None)
+        if resolved is not None and resolved.band is not None:
+            _, getter = _lightcurve._adapt_table(table)
+            pooled = len(_lightcurve._band_codes(getter(resolved.band))[1]) > 1
+    return _lightcurve._gaia_layout_message(product, pooled=pooled)
+
+
 def load_path(
     path: str | Path,
     *,
@@ -435,8 +449,11 @@ def load_path(
     it anyway).
 
     Anything the user should know about the load -- rows dropped for a missing band
-    label, a band column taken for an identifier -- is logged and listed under
-    :data:`LOAD_NOTES_KEY` in the returned curve's ``meta``.
+    label, a band column taken for an identifier, a VOTable the service cut short, a
+    Gaia epoch table that the generic reader gets wrong -- is logged and listed under
+    :data:`LOAD_NOTES_KEY` in the returned curve's ``meta``. The Gaia note is given
+    whether or not ``columns`` is set: the import dialog always sets it, and choosing
+    columns does not make up for what the generic read leaves out.
 
     Parameters
     ----------
@@ -458,7 +475,16 @@ def load_path(
         one (an array of observations in each row, one row per object).
     """
     p = Path(path)
-    table = _read_table(p, read)
+    chosen = columns is not None
+    # The reader's own warnings describe the file (a VOTable the service cut short):
+    # cuPeriod's plain UserWarnings join the notes. astropy's warnings (a FITS unit it
+    # cannot parse, say: UserWarning subclasses) are about the format, not the data,
+    # and are re-issued below as before.
+    with warnings.catch_warnings(record=True) as reading:
+        warnings.simplefilter("always")
+        table = _read_table(p, read)
+    names = _table_columns(table)
+    whole = table
     # Resolving the absent roles away can warn about the data too (a domain override
     # that matches no column): it joins the notes like the reader's own warnings.
     with warnings.catch_warnings(record=True) as early:
@@ -474,20 +500,32 @@ def load_path(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         curve = _build_curve(table, columns, domain, meta, notes)
-    caught = [*early, *caught]
-    # The reader's UserWarnings describe the data (rows without a band label, a
-    # domain override that matches no column) and become notes for the user. Anything
-    # else -- a library's DeprecationWarning, say -- is about the code, not the file,
-    # so it is re-issued unchanged rather than shown as a fact about the light curve.
-    for caught_warning in caught:
-        if not issubclass(caught_warning.category, UserWarning):
-            warnings.warn_explicit(
-                caught_warning.message,
-                caught_warning.category,
-                caught_warning.filename,
-                caught_warning.lineno,
-            )
-    notes[:0] = [str(w.message) for w in caught if issubclass(w.category, UserWarning)]
+    if chosen:
+        # Without columns the generic loaders warn about a Gaia table themselves
+        # (caught above); with them they stay quiet, but the GUI user still has to
+        # know.
+        note = _gaia_note(whole, names, curve)
+        if note is not None:
+            notes.append(note)
+    # The loaders' UserWarnings describe the data (rows without a band label, a domain
+    # override that matches no column) and become notes for the user, as do the
+    # reader's own plain UserWarnings. Anything else -- a library's
+    # DeprecationWarning, astropy's warnings about the file's format -- is about the
+    # code or the format, not the data, so it is re-issued unchanged rather than shown
+    # as a fact about the light curve.
+    loading = [*early, *caught]
+    noted = [w for w in reading if w.category is UserWarning]
+    noted += [w for w in loading if issubclass(w.category, UserWarning)]
+    reissued = [w for w in reading if w.category is not UserWarning]
+    reissued += [w for w in loading if not issubclass(w.category, UserWarning)]
+    for caught_warning in reissued:
+        warnings.warn_explicit(
+            caught_warning.message,
+            caught_warning.category,
+            caught_warning.filename,
+            caught_warning.lineno,
+        )
+    notes[:0] = [str(w.message) for w in noted]
     notes = list(dict.fromkeys(notes))
     if not notes:
         return curve
@@ -699,6 +737,67 @@ def preview_file(
             return FilePreview([], [], 0, {}, "?", False, problem, False)
     else:
         return None
+    if n_rows is None:
+        n_rows = len(frame)
+        if suffix in _TEXT_SUFFIXES:
+            counted = _count_rows(p)
+            if counted is not None:
+                n_rows = counted
+    return _preview_of(frame, int(n_rows), columns, domain, max_rows)
+
+
+def _head_cells(column: Any, max_rows: int) -> list[Any]:
+    """The first ``max_rows`` cells of a pyarrow or astropy column (masked as NaN)."""
+    if type(column).__module__.startswith("pyarrow"):
+        return list(column.slice(0, max_rows).to_pylist())
+    return [
+        np.nan if cell is np.ma.masked else cell for cell in list(column[:max_rows])
+    ]
+
+
+def preview_table(
+    path: str | Path,
+    *,
+    columns: ColumnMap | None = None,
+    domain: Domain | None = None,
+    max_rows: int = 12,
+) -> FilePreview | None:
+    """A preview of any table file, read whole by the loader's own reader.
+
+    :func:`preview_file` leaves out the formats it cannot preview cheaply (FITS, ECSV,
+    VOTable, compressed files), which then load without the import dialog. When
+    detection fails on one of those, the dialog is still the only place a GUI user
+    can name the columns, so this builds its preview from the whole table (light
+    curves are small). Returns None when the file cannot be read.
+    """
+    p = Path(path)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            table = _read_table(p, None)
+    except Exception:  # noqa: BLE001 - not previewable; the load reports any error
+        _logger.debug("failed to read %s for a preview", p, exc_info=True)
+        return None
+    import pandas as pd
+
+    names, getter = _lightcurve._adapt_table(table)
+    head = pd.DataFrame(
+        {name: _head_cells(getter(name), max_rows) for name in names},
+        columns=names,
+        dtype=object,
+    )
+    n_rows = int(getattr(table, "num_rows", None) or len(table))
+    return _preview_of(head, n_rows, columns, domain, max_rows)
+
+
+def _preview_of(
+    frame: Any,
+    n_rows: int,
+    columns: ColumnMap | None,
+    domain: Domain | None,
+    max_rows: int,
+) -> FilePreview:
+    """The :class:`FilePreview` of a table's first rows (``frame``, pandas)."""
     names = [str(c) for c in frame.columns]
     mapping: dict[str, str] = {}
     resolved_domain = "?"
@@ -718,13 +817,7 @@ def preview_file(
         resolved_domain = resolved.domain.value
     head = frame.head(max_rows)
     rows = _preview_rows(head)
-    if n_rows is None:
-        n_rows = len(frame)
-        if suffix in _TEXT_SUFFIXES:
-            counted = _count_rows(p)
-            if counted is not None:
-                n_rows = counted
-    note, loadable = _preview_verdict(head, mapping, int(n_rows))
+    note, loadable = _preview_verdict(head, mapping, n_rows)
     nested = tuple(
         name
         for j, name in enumerate(names)
@@ -733,7 +826,7 @@ def preview_file(
     return FilePreview(
         names,
         rows,
-        int(n_rows),
+        n_rows,
         mapping,
         resolved_domain,
         multiband,
@@ -1144,5 +1237,6 @@ __all__ = [
     "make_demo_multiband",
     "numeric_cells",
     "preview_file",
+    "preview_table",
     "sniff_delimiter",
 ]

@@ -79,12 +79,23 @@ lc = LightCurve.from_fits("lightcurve.fits", hdu=1)
 
 The originating path is recorded in `lc.meta["source"]`. Tab-separated (`.tsv`/`.tab`)
 and other text tables (`.dat`/`.txt`, flavour guessed) read too, as do `.fts` and `.fz`
-FITS files, and VOTables (`.xml`, `.vot`, `.votable`: the first table of the file, as
-archive services such as VizieR, IRSA and the Gaia archive serve them); the text, FITS and
-VOTable formats may also be compressed (`star.fits.gz`, `star.csv.bz2`, `.xz`). UTF-8 files that start with a byte-order mark — Excel's
-*CSV UTF-8* — load with their first column name intact. Parquet categorical columns with
-nulls read correctly, and a column that cannot be converted is named in the error
-(`time column 'date' could not be converted to float64: ...`).
+FITS files, and VOTables (`.xml`, `.vot`, `.votable`), as archive services such as
+VizieR, IRSA and the Gaia archive serve them; the text, FITS and VOTable formats may
+also be compressed (`star.fits.gz`, `star.csv.bz2`, `.xz`). UTF-8 files that start with
+a byte-order mark — Excel's *CSV UTF-8* — load with their first column name intact.
+Parquet categorical columns with nulls read correctly, and a column that cannot be
+converted is named in the error (`time column 'date' could not be converted to float64:
+...`).
+
+A VOTable is read from its first table, with columns named by their FIELD `name` (a
+repeated name becomes `mag`, `mag2`). Its PARAMs, such as a DataLink file's `source_id`,
+are not copied into the light curve's `meta`;
+{func}`cuperiod.core.votable.read_votable` returns them with each table. A
+service's error document (`QUERY_STATUS="ERROR"`) raises
+{class}`~cuperiod.VOTableError` with the service's message, and a result
+the service cut short (`QUERY_STATUS="OVERFLOW"`) loads with a warning. A VOTable that
+points at its data by URL or file path (`<STREAM href=...>`) is refused: opening a file
+never makes cuPeriod fetch anything or read other files.
 
 ## Column auto-detection with `ColumnMap`
 
@@ -207,11 +218,17 @@ flux (`uJy`); `domain="magnitude"` picks `m`/`dm` instead (as does pinning
 `ColumnMap(value="m")`). ² LSST DP0.2 uses the older
 `midPointTai` / `psFlux` / `psFluxErr` / `filterName`, which are also detected. ³ MACHO's
 raw per-column header spellings are not consistently documented; if a file uses
-non-standard names, pass an explicit {class}`~cuperiod.ColumnMap`. ⁴ Gaia epoch
-photometry has its own reader, {func}`~cuperiod.read_gaia_epoch_photometry`, which you
-should prefer: DR4's files keep each band in its own columns (no band column at all),
-times are in Gaia's TCB scale, and the flags decide which points are measurements
-(see {doc}`gaia`).
+non-standard names, pass an explicit {class}`~cuperiod.ColumnMap`. ⁴ Detected, but
+read this way with a warning: Gaia epoch photometry has its own reader,
+{func}`~cuperiod.read_gaia_epoch_photometry`, which you should use instead. Read as a
+plain table, the times stay on Gaia's TCB-based scale, the flags that decide which
+points are measurements are ignored, and no search ceiling suited to Gaia's sampling is
+set, so a period search misses periods shorter than a few days. DR4's files keep each
+band in its own columns (no band column at all) and do not load this way: the error
+names the Gaia reader (see {doc}`gaia`). Epoch astrometry, which is not a light curve,
+gets an error that points to {func}`~cuperiod.read_gaia_epoch_astrometry` and
+{func}`~cuperiod.astrometric_periodogram`. The warning is not given when you pass an
+explicit {class}`~cuperiod.ColumnMap`.
 
 ### Wide tables: one column set per band
 

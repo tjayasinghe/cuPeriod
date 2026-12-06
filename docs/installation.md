@@ -79,6 +79,19 @@ paths (the `LongPathsEnabled` registry value, or the *Enable Win32 long paths* p
 Backends are probed once per process. If you install a GPU or torch extra into a running
 session (a notebook, say), call `cuperiod.core.backend.refresh_backends()` to probe again.
 
+### Gaia DR4 error tables
+
+ESA asks users of Gaia DR4 epoch photometry to renormalise its errors with tables it
+publishes under a non-commercial licence, so they are not part of the package. If you
+read DR4 epoch photometry, download them once:
+
+```bash
+python -c "import cuperiod; cuperiod.download_gaia_error_renormalisation()"
+```
+
+They are saved in cuPeriod's cache folder (`CUPERIOD_CACHE_DIR` moves it), or point
+`CUPERIOD_GAIA_RENORMALISATION` at a copy. See {doc}`guide/gaia`.
+
 ## GPU requirements
 
 GPU acceleration needs:

@@ -47,7 +47,8 @@ class AstrometricFit:
         Their covariance from the stated errors (not rescaled by the fit quality;
         multiply by ``unit_weight_error**2`` for that).
     chi2 : float
-        Weighted sum of squared residuals.
+        Weighted sum of squared residuals, plus ``(p / sigma)**2`` for each prior of
+        the series' ``nuisance_prior``.
     n_obs : int
         Measurements used.
     residuals : numpy.ndarray
@@ -56,6 +57,8 @@ class AstrometricFit:
         Photocentre semi-major axis ``a0`` and its standard error, mas (orbit only).
     inclination : float or None
         Orbital inclination, degrees, in ``[0, 180]`` (orbit only).
+    n_prior : int
+        Prior pseudo-observations in the fit (the series' ``nuisance_prior``).
     """
 
     frequency: float | None
@@ -69,6 +72,7 @@ class AstrometricFit:
     semimajor_axis: float | None = None
     semimajor_axis_error: float | None = None
     inclination: float | None = None
+    n_prior: int = 0
 
     @property
     def period(self) -> float | None:
@@ -77,8 +81,8 @@ class AstrometricFit:
 
     @property
     def dof(self) -> int:
-        """Degrees of freedom: measurements minus parameters."""
-        return self.n_obs - len(self.names)
+        """Degrees of freedom: measurements and priors minus parameters."""
+        return self.n_obs + self.n_prior - len(self.names)
 
     @property
     def unit_weight_error(self) -> float:
@@ -169,19 +173,27 @@ def fit_astrometry(
         If there are no more measurements than parameters, or the model is
         degenerate for this sampling.
     ValueError
-        If ``frequency`` is given but not positive and finite.
+        If ``frequency`` is given but not positive and finite, or
+        ``reference_epoch`` is given but not finite.
 
     Notes
     -----
     The orbit is circular. For an eccentric orbit the semi-major axis from this fit
     is approximate, though the period of the periodogram peak is usually right.
+
+    The solution and its covariance come from the singular value decomposition of
+    the whitened design with its columns scaled to unit norm, so they stay accurate
+    when the orbit columns nearly repeat single-star ones: at trial periods far
+    beyond the baseline they tend to the offsets and proper motion, and the fitted
+    constants (and their errors) grow without bound.
     """
     data = series.finite()
-    reference = (
-        float(reference_epoch)
-        if reference_epoch is not None
-        else data.resolved_reference_epoch()
-    )
+    if reference_epoch is not None:
+        reference = float(reference_epoch)
+        if not np.isfinite(reference):
+            raise ValueError(f"reference_epoch must be finite, got {reference_epoch}")
+    else:
+        reference = data.resolved_reference_epoch()
     design, names = data.base_design(reference)
     if frequency is not None:
         nu = float(frequency)
@@ -199,19 +211,39 @@ def fit_astrometry(
             f"{design.shape[1]} parameters"
         )
     root = 1.0 / data.error
-    whitened = design * root[:, None]
-    solution, _res, rank, _sv = np.linalg.lstsq(
-        whitened, data.abscissa * root, rcond=None
-    )
-    values: FloatArray = np.asarray(solution, dtype=np.float64)
+    # The priors' pseudo-observations, after the measurements (the orbit has none).
+    prior = data.prior_rows()
+    prior = np.pad(prior, ((0, 0), (0, design.shape[1] - prior.shape[1])))
+    whitened = np.concatenate([design * root[:, None], prior])
+    # Solve through the SVD of the column-scaled whitened design and take the
+    # covariance from the same factors, V S^-2 V^T. Inverting the normal matrix
+    # instead squares the condition number: at trial periods a thousand baselines
+    # long (condition 1e9-1e13) that returned negative variances and a wrong
+    # significance while the rank test still passed. The scaling makes the rank
+    # test (numpy's lstsq default, eps * max(M, N) of the largest singular value)
+    # independent of the units of each column.
+    norms = np.linalg.norm(whitened, axis=0)
+    norms = np.where(norms > 0.0, norms, 1.0)  # an all-zero column stays zero
+    left, singular, right = np.linalg.svd(whitened / norms, full_matrices=False)
+    cutoff = singular[0] * np.finfo(np.float64).eps * max(whitened.shape)
+    rank = int(np.count_nonzero(singular > cutoff))
     if rank < design.shape[1]:
         raise InsufficientDataError(
             f"fit_astrometry: the model is degenerate for this sampling (rank {rank} "
             f"< {design.shape[1]} parameters)"
         )
-    covariance = np.asarray(np.linalg.inv(whitened.T @ whitened), dtype=np.float64)
-    residuals = data.abscissa - design @ values
-    chi2 = float(np.sum((residuals * root) ** 2))
+    inverse = right.T / singular  # V S^-1
+    target = np.concatenate([data.abscissa * root, np.zeros(prior.shape[0])])
+    projection = left.T @ target
+    values: FloatArray = np.asarray((inverse @ projection) / norms, dtype=np.float64)
+    covariance = np.asarray(
+        (inverse @ inverse.T) / np.outer(norms, norms), dtype=np.float64
+    )
+    # The residual from the orthonormal factor rather than ``design @ values``,
+    # which cancels when the fitted constants are huge (the same far-off periods).
+    whitened_residual = target - left @ projection
+    residuals = whitened_residual[: data.n] / root
+    chi2 = float(np.sum(whitened_residual**2))
     a0 = a0_error = inclination = None
     if frequency is not None:
         orbit_values = values[-4:]
@@ -230,6 +262,7 @@ def fit_astrometry(
         semimajor_axis=a0,
         semimajor_axis_error=a0_error,
         inclination=inclination,
+        n_prior=int(prior.shape[0]),
     )
 
 

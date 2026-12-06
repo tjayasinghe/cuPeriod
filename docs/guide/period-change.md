@@ -111,6 +111,15 @@ the dP/dt = 0 row as an ordinary {class}`~cuperiod.Periodogram` — it *is* the
 constant-period search of the same window, which makes the comparison above a
 one-liner.
 
+Without `period=` (or `grid=`), {func}`~cuperiod.pdot_search` first runs the method on
+its default grid, built exactly as {func}`~cuperiod.periodogram` builds it, and centres
+the window on the best peak. A light curve that carries a survey search ceiling in
+`meta["default_maximum_frequency"]` (the Gaia reader sets 25 c/d; see {doc}`gaia`) is
+therefore searched up to there, unless `method_settings` set `maximum_frequency` or
+`nyquist_factor`. {func}`~cuperiod.batch_pdot` and {func}`~cuperiod.period_profile`
+without a period, and {func}`~cuperiod.sliding_periodogram`'s shared frequency axis,
+honour it too; {func}`~cuperiod.wwz` keeps its own grid.
+
 :::{admonition} The search localizes; it does not do inference
 :class: caution
 The map's cell values are the wrapped method's statistic on warped data — the

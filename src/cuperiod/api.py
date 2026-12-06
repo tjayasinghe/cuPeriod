@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from pydantic_settings import BaseSettings
@@ -36,10 +36,25 @@ from cuperiod.methods.base import (
 #: sampling deserves. A method's *automatic* grid stops there instead of at its own
 #: rule of thumb, which can be badly wrong for sparse survey cadences: astropy's
 #: ``nyquist_factor * N / (2 * baseline)`` ceiling, which GLS follows, is about
-#: 0.2 c/d for a Gaia light curve (a few hundred transits over 5.5 years), so no
-#: period under four days would be searched. Settings that set ``maximum_frequency``
-#: or ``nyquist_factor`` explicitly, and an explicit ``grid=``, still win.
+#: 0.15-0.45 c/d for a Gaia DR4 light curve (N counts the stacked G/BP/RP points:
+#: 60-120 transits per band over up to 5.5 years) and 0.05-0.15 c/d for G alone, so
+#: nothing shorter than about 2-7 days (7-20 days) would be searched. Settings that
+#: set ``maximum_frequency`` or ``nyquist_factor`` explicitly, and an explicit
+#: ``grid=``, still win.
 SURVEY_MAXIMUM_FREQUENCY_KEY = "default_maximum_frequency"
+
+#: Keys of the bands' ``meta`` that a ``{band: LightCurve}`` mapping passes on to the
+#: :class:`MultiBandLightCurve` built from it, when every band holds the same value.
+#: A survey reader (the Gaia reader) puts them on each band as well as on its
+#: container, so a dict of its bands keeps the survey's search ceiling and its name
+#: (which :func:`cuperiod.alias_diagnostics` reads).
+_SHARED_BAND_META: Final = (
+    "survey",
+    SURVEY_MAXIMUM_FREQUENCY_KEY,
+    "time_system",
+    "id",
+    "source_id",
+)
 
 #: Median of an unlabelled ``(t, y, dy)`` tuple inside which ``y`` looks like a
 #: normalised flux rather than a magnitude (see :func:`_warn_flux_tuple`).
@@ -68,7 +83,11 @@ def to_input(
         A :class:`LightCurve`/:class:`MultiBandLightCurve`, a ``(t, y[, dy])`` tuple, a
         ``{band: LightCurve}`` mapping, a pandas/astropy/pyarrow table, or a
         ``{column: array}`` mapping. A bare ``(t, y[, dy])`` tuple is read as
-        magnitudes unless ``domain`` says otherwise.
+        magnitudes unless ``domain`` says otherwise. A ``{band: LightCurve}``
+        mapping keeps the survey keys of the bands' ``meta`` that every band agrees
+        on (``survey``, ``default_maximum_frequency``, ``time_system``, ``id``,
+        ``source_id``), so ``dict(lc.bands)`` of a Gaia light curve keeps Gaia's
+        search ceiling.
     columns : ColumnMap, optional
         Column overrides for table inputs. Naming a band column
         (``ColumnMap(band=...)``) reads a long-format table as a
@@ -104,7 +123,9 @@ def to_input(
             bands = data if dom is None else {
                 k: lc.in_domain(dom) for k, lc in data.items()
             }
-            return MultiBandLightCurve.from_light_curves(bands)
+            return MultiBandLightCurve.from_light_curves(
+                bands, meta=_shared_band_meta(data)
+            )
         if band_split:
             return _split_bands(data, columns, dom)
         # dict of arrays -> a table
@@ -114,6 +135,23 @@ def to_input(
         return _split_bands(data, columns, dom)
     # pandas / astropy / pyarrow table
     return LightCurve.from_dataframe(data, columns=columns, domain=dom)
+
+
+def _shared_band_meta(bands: Mapping[str, LightCurve]) -> dict[str, Any]:
+    """The :data:`_SHARED_BAND_META` entries every band's ``meta`` agrees on."""
+    metas = [lc.meta or {} for lc in bands.values()]
+    shared: dict[str, Any] = {}
+    for key in _SHARED_BAND_META:
+        if not metas or not all(key in meta for meta in metas):
+            continue
+        first = metas[0][key]
+        try:
+            agree = all(bool(meta[key] == first) for meta in metas[1:])
+        except (TypeError, ValueError):  # values that do not compare to one bool
+            agree = False
+        if agree:
+            shared[key] = first
+    return shared
 
 
 def _check_bands(bands: Mapping[str, Any], domain: Domain | None) -> None:
@@ -213,6 +251,12 @@ def grid_settings(
     without a ``maximum_frequency`` field (BLS and TLS search periods) is returned
     unchanged, and so are settings that set ``maximum_frequency`` or
     ``nyquist_factor``.
+
+    Raises
+    ------
+    ValueError
+        If the ceiling is about to be used and is not a finite number above zero
+        (``0``, a negative number, ``inf``, ``NaN``, a bool or non-numeric text).
     """
     hint = data.meta.get(SURVEY_MAXIMUM_FREQUENCY_KEY) if data.meta else None
     if hint is None:
@@ -223,10 +267,38 @@ def grid_settings(
         return settings
     if "nyquist_factor" in settings.model_fields_set:
         return settings
+    ceiling = _survey_ceiling(hint)
     minimum = getattr(settings, "minimum_frequency", None)
-    if minimum is not None and minimum >= float(hint):
+    if minimum is not None and minimum >= ceiling:
         return settings
-    return settings.model_copy(update={"maximum_frequency": float(hint)})
+    # model_copy skips the settings' validators, hence _survey_ceiling's checks.
+    return settings.model_copy(update={"maximum_frequency": ceiling})
+
+
+def _survey_ceiling(hint: Any) -> float:
+    """``meta[SURVEY_MAXIMUM_FREQUENCY_KEY]`` as a usable ceiling in cycles/day.
+
+    The settings refuse a ``maximum_frequency`` that is not finite and positive, but
+    the meta value reaches them through ``model_copy``, which validates nothing: ``0``
+    then meant "automatic" to the fold methods and a refusal naming a setting the
+    user never set to GLS, and ``inf`` a raw ``OverflowError``. A value is checked
+    here once, with a message that names the meta key.
+    """
+    where = f"meta[{SURVEY_MAXIMUM_FREQUENCY_KEY!r}]"
+    if isinstance(hint, (bool, np.bool_)):
+        raise ValueError(f"{where} must be a frequency in cycles/day, got {hint!r}")
+    try:
+        ceiling = float(hint)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{where} must be a frequency in cycles/day, got {hint!r}"
+        ) from exc
+    if not (np.isfinite(ceiling) and ceiling > 0.0):
+        raise ValueError(
+            f"{where} must be a finite frequency above 0 cycles/day, got {hint!r}; "
+            "remove the key (or set it to None) to leave the ceiling to the method"
+        )
+    return ceiling
 
 
 def _multiband_grid(

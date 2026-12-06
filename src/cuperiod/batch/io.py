@@ -50,8 +50,22 @@ LIGHTCURVE_SUFFIXES = (
 def _is_lightcurve_file(path: Path) -> bool:
     """Whether a directory scan takes ``path``: its format suffix, looked through a
     compression suffix as the reader does, is one of :data:`LIGHTCURVE_SUFFIXES`
-    (a compressed Parquet file, which the reader cannot open, is not)."""
-    return _scan_suffix(path) in LIGHTCURVE_SUFFIXES
+    (a compressed Parquet file, which the reader cannot open, is not).
+
+    ``.xml`` names any XML file (a download manifest, a configuration file) besides
+    the VOTables archives serve, so an ``.xml`` file is taken only when its root
+    element is ``VOTABLE``; ``.vot`` and ``.votable`` are taken by name. An ``.xml``
+    file too damaged to show its root element (corrupt or cut-short compression) is
+    skipped like any other XML: the sniff never raises, so one such file cannot stop
+    the scan of a whole folder. Explicit paths and glob patterns are not sniffed:
+    whoever names a file means it, and gets the reader's error for it.
+    """
+    suffix = _scan_suffix(path)
+    if suffix == ".xml":
+        from cuperiod.core.votable import looks_like_votable
+
+        return looks_like_votable(path)
+    return suffix in LIGHTCURVE_SUFFIXES
 
 
 #: Methods whose secondary peaks are chosen alias-diverse (harmonics and aliases of a

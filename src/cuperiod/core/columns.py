@@ -195,13 +195,42 @@ class ResolvedColumns:
 #: the dedicated reader instead.
 _GAIA_EPOCH_COLUMNS: Final = frozenset({"g_obs_time", "g_transit_time"})
 
+#: The columns that make a table Gaia epoch astrometry (the DR4 ``epoch_astrometry``
+#: DataLink product): one-dimensional along-scan positions, not a light curve. The
+#: same set as :func:`cuperiod.surveys.gaia_astrometry.looks_like_gaia_epoch_astrometry`
+#: requires (not imported from there: cuperiod.surveys imports this module).
+_GAIA_ASTROMETRY_COLUMNS: Final = frozenset(
+    {
+        "centroid_pos_al",
+        "centroid_pos_error_al",
+        "scan_pos_angle",
+        "parallax_factor_al",
+        "obs_time_tcb",
+    }
+)
+
+#: How every survey hint starts, so a front end can find it in an error message.
+_SURVEY_HINT_PREFIX: Final = "This looks like "
+#: How the epoch-astrometry hint starts: a front end that can search only light
+#: curves gives different advice for it (the table holds positions, not brightness).
+_ASTROMETRY_HINT: Final = f"{_SURVEY_HINT_PREFIX}Gaia epoch astrometry"
+
 
 def _survey_hint(available: list[str]) -> str:
     """A pointer to a dedicated reader when the table is a known survey product."""
-    if _GAIA_EPOCH_COLUMNS & {col.lower() for col in available}:
+    lower = {col.lower() for col in available}
+    if lower >= _GAIA_ASTROMETRY_COLUMNS:
         return (
-            " This looks like Gaia epoch photometry, which keeps each band in its own "
-            "columns: read it with cuperiod.read_gaia_epoch_photometry(...)."
+            f" {_ASTROMETRY_HINT} (one-dimensional along-scan positions, not a light "
+            "curve): read it with "
+            "cuperiod.read_gaia_epoch_astrometry(...) (or "
+            "iter_gaia_epoch_astrometry(...) for a file of several sources) and "
+            "search it with cuperiod.astrometric_periodogram(...)."
+        )
+    if _GAIA_EPOCH_COLUMNS & lower:
+        return (
+            f" {_SURVEY_HINT_PREFIX}Gaia epoch photometry, which keeps each band in "
+            "its own columns: read it with cuperiod.read_gaia_epoch_photometry(...)."
         )
     return ""
 

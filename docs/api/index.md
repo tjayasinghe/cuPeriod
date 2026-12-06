@@ -187,6 +187,7 @@ Is the best peak the true frequency, or a sidelobe of the sampling's spectral wi
    AliasReport
    AliasCandidate
    WindowPeak
+   diagnostics.GAIA_WINDOW_FREQUENCIES
 ```
 
 ## Survey readers
@@ -200,9 +201,19 @@ Survey products that need more than a column map (see {doc}`../guide/gaia`).
 
    read_gaia_epoch_photometry
    iter_gaia_epoch_photometry
+   download_gaia_error_renormalisation
+   surveys.gaia.find_gaia_error_renormalisation
    surveys.gaia.GaiaErrorRenormalisation
    surveys.gaia.gaia_time_to_bjd
+   surveys.gaia.GAIA_TIME_ZERO
+   surveys.gaia.GAIA_DR4_RENORMALISATION_URL
 ```
+
+ESA's error-renormalisation tables are not distributed with cuPeriod (they are under
+ESA's non-commercial Gaia data licence): {func}`download_gaia_error_renormalisation`
+fetches them once. The environment variables `CUPERIOD_GAIA_RENORMALISATION` (the
+tables to apply) and `CUPERIOD_CACHE_DIR` (cuPeriod's cache folder) are described in
+{doc}`../guide/gaia`.
 
 ## Astrometry
 
@@ -222,7 +233,12 @@ Orbit searches on one-dimensional (along-scan) astrometry (see
    iter_gaia_epoch_astrometry
    astrometry.default_astrometric_grid
    astrometry.campbell_from_thiele_innes
+   astrometry.series.ORBIT_PARAMETERS
+   surveys.gaia_astrometry.AGIS_COLOUR_PRIOR
 ```
+
+`ORBIT_PARAMETERS`, the names of the orbit constants in a fit's parameters, can also be
+imported from `cuperiod.astrometry`.
 
 ## Light curves & inputs
 
@@ -240,7 +256,16 @@ Containers for the data, and the column/domain mapping that ingests heterogeneou
    core.coerce_domain
    core.raise_if_unusable
    core.lightcurve.stack_bands
+   core.votable.read_votable
+   core.votable.VOTableTable
 ```
+
+Every VOTable cuPeriod opens goes through {func}`core.votable.read_votable`: it refuses
+VOTables whose data are not inline, raises a service's error document as
+{class}`VOTableError` and warns when a result was cut short (see
+{doc}`../guide/light-curves`). It returns every table of the file as a
+{class}`core.votable.VOTableTable`, the astropy table with the PARAMs that apply to it,
+which the light-curve loaders do not copy into a light curve's `meta`.
 
 ## Results
 
@@ -426,7 +451,10 @@ family; each also derives from the closest built-in (`ValueError`/`RuntimeError`
    ConstraintError
    SessionError
    ProjectError
+   VOTableError
 ```
+
+{class}`VOTableError` is a `CuPeriodError` and a `ValueError`, so either catches it.
 
 Warnings (subclasses of {class}`UserWarning`):
 

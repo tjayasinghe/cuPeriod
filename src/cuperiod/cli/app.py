@@ -42,7 +42,7 @@ import typer.core
 import typer.main
 from pydantic import ValidationError
 
-from cuperiod.api import periodogram
+from cuperiod.api import _single_grid, periodogram
 from cuperiod.batch.io import _resolve_input_files, alias_diverse_for, write_rows
 from cuperiod.batch.runner import BatchSummary, batch_periodograms
 from cuperiod.core.columns import ColumnMap, Domain, coerce_domain
@@ -1749,7 +1749,8 @@ def grid_info_cmd(
     lc = LightCurve.from_file(path, columns=columns)
     m = get_method(method)
     single = lc.in_domain(m.natural_domain) if m.natural_domain else lc
-    grid = m.default_grid(single, m.coerce_settings(None))
+    # Built as cuperiod.periodogram builds it (a survey ceiling in meta honoured).
+    grid = _single_grid(m, single, m.coerce_settings(None))
     period = grid.period
     typer.echo(f"{m.name} grid for {path.name}:")
     typer.echo(f"  samples:     {grid.size}")

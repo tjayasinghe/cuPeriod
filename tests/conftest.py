@@ -242,6 +242,23 @@ def _keep_unmarked_tests_off_hidden_gpus(
         hide_gpus(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cuperiod_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep every test off the developer's own cuPeriod cache and settings.
+
+    ``error_renormalisation="auto"`` (the Gaia photometry readers' default) applies
+    the tables named by ``CUPERIOD_GAIA_RENORMALISATION`` or saved in the cache by
+    ``download_gaia_error_renormalisation()``. A test must not read differently on a
+    machine where they are installed, so the variable is unset and the cache points at
+    a folder that is never created (tests that need tables write their own).
+    """
+    cache = tmp_path_factory.getbasetemp() / "no-cuperiod-cache"
+    monkeypatch.setenv("CUPERIOD_CACHE_DIR", str(cache))
+    monkeypatch.delenv("CUPERIOD_GAIA_RENORMALISATION", raising=False)
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]

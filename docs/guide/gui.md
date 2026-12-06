@@ -140,8 +140,11 @@ everything back.
 ## Loading your own data
 
 **Open light curve…** (<kbd>Ctrl+O</kbd>), a drop on the window, Open recent and a batch
-file that failed to load all go through the **import dialog**. It shows the file and
-lets you choose:
+file that failed to load all go through the **import dialog** for text tables (CSV, TSV,
+`.dat`, `.txt`) and Parquet. FITS, ECSV, VOTable and compressed files load straight
+away when their columns are detected, and open the dialog, previewing the whole table,
+when they are not ("cuPeriod could not tell which columns of … hold the time and the
+brightness: choose them."). The dialog shows the file and lets you choose:
 
 - the **Time**, **Brightness**, **Error** and **Band** columns (error and band can be
   *none*), pre-filled with what cuPeriod auto-detects — the same
@@ -169,16 +172,29 @@ offers the last file's columns again where the new file has them, remembers that
 choice across launches, and never blocks the window.
 
 Supported formats: `*.csv`, `*.ecsv`, `*.fits`/`*.fit`/`*.fts`/`*.fz`,
-`*.parquet`/`*.pq`, `*.tsv`/`*.tab`, `*.dat`, `*.txt`; the text and FITS formats may
-also be compressed (`.gz`, `.bz2`, `.xz`, as in `star.fits.gz` or `star.csv.gz`). Open,
-a drop and Open folder all take the same list, and Open's *Light curves* filter shows
-the compressed files too. A band/filter column gives a
+`*.parquet`/`*.pq`, `*.tsv`/`*.tab`, `*.dat`, `*.txt`, and VOTables
+(`*.xml`/`*.vot`/`*.votable`, the first table of the file); the text, FITS and VOTable
+formats may also be compressed (`.gz`, `.bz2`, `.xz`, as in `star.fits.gz` or
+`star.csv.gz`). Open, a drop and Open folder all take the same list (Open folder takes
+an `.xml` file only when it is a VOTable), and Open's *Light curves* filter shows the
+compressed files too. A VOTable that points at its data by URL or file path is refused,
+and a result the service cut short loads with a note saying so. A band/filter column gives a
 {class}`~cuperiod.MultiBandLightCurve` in every format; rows without a band label are
 dropped and reported, and an auto-detected band column with more than 32 labels is
 treated as an identifier (the file loads as one band). Wide one-row-per-object tables
 and header-only files are refused with a message. Notes from the reader (dropped rows,
 an ignored band column) are shown with the loaded curve, which is drawn at once — the
 spectrum and the fold follow the first compute.
+
+The app has no reader of its own for Gaia epoch tables. Loaded as a plain table, a
+Gaia DR3 flat table comes with a note that its times stay on Gaia's scale, its flags
+are ignored and no search ceiling suited to Gaia is set. A DR4 epoch-photometry VOTable
+(DataLink's default), FITS or ECSV file fails with a warning that names
+{func}`~cuperiod.read_gaia_epoch_photometry` (run it from Python, save the light curve
+and open that) and gets no import dialog, since no choice of columns reads it right.
+Gaia epoch astrometry holds positions, not brightness: its warning points to
+{func}`~cuperiod.read_gaia_epoch_astrometry` and {func}`~cuperiod.astrometric_periodogram`
+(see {doc}`gaia` and {doc}`astrometry`).
 
 **Batch mode** — **Open folder…** (<kbd>Ctrl+Shift+F</kbd>), or dropping several files or
 folders on the window — points the **Sources** browser at a whole set of light curves,

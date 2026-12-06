@@ -36,17 +36,25 @@ non-sinusoidal signal and is expected structure, so harmonics and subharmonics a
 reported but never set :attr:`AliasReport.ambiguous`.
 
 **Gaia is not a ground-based survey.** Gaia's window comes from its scanning law, not
-from nights and seasons. Measured on the DR3 sampling of 456 sources across the sky, it
-has two families of peaks. One is a comb at multiples of the 6-hour spin
-(:data:`GAIA_SPIN_CPD`, ~4 c/d), strongest at 12 and 16 c/d; 8 c/d is suppressed,
-because each visit is a pair of transits 106.5 minutes apart. The other is the slow
-scan pattern below 0.8 c/d: revisits a few days apart while the scan circle passes
+from nights and seasons. Measured on the DR3 G sampling of 164 sources in 29 HEALPix
+pixels (and with the same pattern on 12 DR4 pre-release samplings), it has two
+families of peaks. One is a comb at multiples of Gaia's rotation (6.004 hours, ~4 c/d;
+see :data:`GAIA_SPIN_CPD`). Each visit is a pair of transits 106.5 minutes apart,
+which scales the comb by ``|cos(pi f 106.5 min)|``, so the lobes do not weaken
+steadily with frequency: the strongest are at 12, 40, 28 and 16 c/d (median largest
+``|W|`` 0.69, 0.67, 0.65 and 0.61), then 24, 44 and 4 c/d (0.53, 0.49 and 0.47),
+while 8 and 20 c/d are suppressed (0.28 and 0.21). The other family is the slow scan
+pattern below 0.8 c/d (0.66): revisits a few days apart while the scan circle passes
 over the star, and the 63-day precession of the spin axis beating with the year
-(peaks at ``(5.8 m + n)`` cycles per year, e.g. 46.8, 53.7 and ~96 days). With
+(peaks at ``(5.8 m + n)`` cycles per year, e.g. 46.8, 53.7 and ~96 days). The scan
+pattern repeats around every tooth of the comb, so a spin lobe holds several
+near-equal peaks (a median of two to four within 10 % of the lobe's maximum, at least
+two Rayleigh widths apart), and each is an alias spacing of its own. With
 ``sampling="gaia"`` (automatic for light curves from
-:func:`cuperiod.read_gaia_epoch_photometry`) the window peaks are named
-``gaia-spin`` and ``gaia-scan``, and the window is measured up to 16.5 c/d so that
-the strongest spin harmonics are seen.
+:func:`cuperiod.read_gaia_epoch_photometry`) the window peaks are named ``gaia-spin``
+and ``gaia-scan``; the window is measured up to the periodogram's top frequency plus
+the examined one, the largest spacing that can still put an alias on the grid; and
+twelve window peaks are used, at most three from any one spin lobe.
 
 Examples
 --------
@@ -85,7 +93,7 @@ YEAR_CPD: Final = 1.0 / 365.25636
 
 #: The classic ground-based window frequencies, used as ``(label, frequency)`` pairs
 #: both to name measured window peaks and as the fallback suspects when no light curve
-#: is supplied to :func:`alias_diagnostics`.
+#: is supplied to :func:`~cuperiod.alias_diagnostics`.
 CLASSIC_WINDOW_FREQUENCIES: Final[tuple[tuple[str, float], ...]] = (
     ("sidereal-day", SIDEREAL_DAY_CPD),
     ("solar-day", SOLAR_DAY_CPD),
@@ -93,36 +101,75 @@ CLASSIC_WINDOW_FREQUENCIES: Final[tuple[tuple[str, float], ...]] = (
     ("year", YEAR_CPD),
 )
 
-#: Gaia's spin, in cycles/day, as the revisit comb of its sampling shows it: the 6-hour
-#: rotation, slightly shortened for a given star by the drift of the scan circle
-#: (measured on Gaia DR3 sampling: 4.0020 c/d, 1st-99th percentile 4.0016-4.0022).
+#: Gaia's spin as its window shows it, in cycles/day. The comb's teeth are spaced by
+#: Gaia's rotation, 6.004 hours or 3.9974 c/d (on DR3 G sampling, transits one
+#: rotation apart are a median 0.25016 d apart). The scan pattern splits every tooth
+#: into fine structure whose strongest peak sits about one scan beat (~0.01 c/d)
+#: higher, and it is those peaks, not the teeth, that carry the strongest aliases:
+#: divided by the harmonic, the strongest alias spacing of the 4, 12 and 16 c/d lobes
+#: is most often 4.000-4.002 c/d on real DR3 and DR4 pre-release sampling. The
+#: position varies across the sky (10th-90th percentile of the 12 c/d lobe's
+#: strongest window peak: 11.94-12.05 c/d), and above 16 c/d it falls below
+#: ``k * 4.002``. The constant also centres the spin lobes
+#: :func:`~cuperiod.alias_diagnostics` names.
 GAIA_SPIN_CPD: Final = 4.002
 
 #: Precession of Gaia's spin axis about the Sun direction: 5.8 turns per year (63 d).
 GAIA_PRECESSION_CPD: Final = 5.8 / 365.25
 
-#: Gaia's strongest window spacings as ``(label, frequency)`` pairs, strongest first
-#: on typical sampling: the third, fourth and first spin harmonics, then the
-#: precession-year beats at 7.8, 6.8 and 3.8 cycles per year. They stand in for the
-#: measured window when :func:`alias_diagnostics` gets no light curve and
-#: ``sampling="gaia"``.
+#: Gaia's strongest window spacings as ``(label, frequency)`` pairs. They stand in for
+#: the measured window when :func:`~cuperiod.alias_diagnostics` gets no light curve
+#: and Gaia sampling. The spin lobes come first, strongest first as measured on
+#: DR3 G sampling (12, 40, 28, 16, 24 and 4 c/d; see the module docstring). Each is a
+#: rough stand-in close to, not at, the spacing that most often carries the strongest
+#: alias of its family on real DR3 and DR4 pre-release sampling: that mode moves with
+#: the sky and the baseline, and every entry lies within 0.008 c/d of it on both
+#: (within 0.0021 c/d for the 4, 12 and 16 c/d lobes). ``k * GAIA_SPIN_CPD`` serves
+#: those three lobes; above them it is 0.02-0.03 c/d too high and catches at most 3 %
+#: of the aliases, so 39.995, 27.992 and 23.991 c/d stand in. The precession-year
+#: beats at 7.8, 6.8 and 3.8 cycles per year follow.
 GAIA_WINDOW_FREQUENCIES: Final[tuple[tuple[str, float], ...]] = (
     ("gaia-spin", 3 * GAIA_SPIN_CPD),
+    ("gaia-spin", 39.995),
+    ("gaia-spin", 27.992),
     ("gaia-spin", 4 * GAIA_SPIN_CPD),
+    ("gaia-spin", 23.991),
     ("gaia-spin", GAIA_SPIN_CPD),
     ("gaia-scan", GAIA_PRECESSION_CPD + 2 * YEAR_CPD),
     ("gaia-scan", GAIA_PRECESSION_CPD + YEAR_CPD),
     ("gaia-scan", GAIA_PRECESSION_CPD - 2 * YEAR_CPD),
 )
 
-#: A measured window peak within this fraction of the spin frequency of a spin
-#: harmonic belongs to that harmonic's lobe; the lobes are broadened by the scan
-#: pattern (the 12 c/d lobe spans about +-3 %).
+#: A measured window peak within this fraction of the spin frequency (0.8 c/d) of a
+#: spin harmonic belongs to that harmonic's lobe: the scan pattern, whose peaks reach
+#: 0.8 c/d, repeats around every tooth of the comb.
 _GAIA_SPIN_LOBE: Final = 0.2
 
-#: Default top of the window grid (cycles/day) by sampling: the ground-based daily
-#: comb through its fifth multiple; Gaia's spin comb through its fourth harmonic.
-_WINDOW_MAX_FREQUENCY: Final = {"ground": 5.5, "gaia": 16.5}
+#: For Gaia sampling, at most this many window peaks come from any one spin lobe. A
+#: lobe's near-equal peaks are distinct alias spacings (the 12 c/d lobe of one DR3
+#: source: 12.0072, 11.9853 and 11.9963 c/d at 1.00, 0.98 and 0.94), so keeping only
+#: the strongest loses real aliases, while keeping all of them lets two or three lobes
+#: fill the list.
+_GAIA_PEAKS_PER_SPIN_LOBE: Final = 3
+
+#: Default number of window peaks by sampling. Gaia's window has more strong spacings
+#: than a ground-based one (five strong spin lobes and the scan pattern), so it gets
+#: more.
+_MAX_WINDOW_PEAKS: Final = {"ground": 5, "gaia": 12}
+
+#: Default top of the window grid (cycles/day) for ground-based sampling: the daily
+#: comb through its fifth multiple. Gaia's follows the periodogram instead (see
+#: :func:`_default_window_max_frequency`).
+_GROUND_WINDOW_MAX_FREQUENCY: Final = 5.5
+
+#: :meth:`AliasReport.summary` keeps up to this many Gaia window peaks on one line.
+#: Ground-based reports never wrap, whatever ``max_window_peaks`` was, so they print
+#: as they always have.
+_SUMMARY_ONE_LINE_PEAKS: Final = 6
+
+#: Window peaks per line when :meth:`AliasReport.summary` wraps a longer Gaia list
+#: (twelve by default).
+_SUMMARY_PEAKS_PER_LINE: Final = 4
 
 #: How :meth:`AliasReport.summary` names a non-default sampling.
 _SAMPLING_NOTE: Final = {"gaia": " (Gaia scanning law)"}
@@ -226,7 +273,8 @@ class AliasReport:
         Frequency resolution ``1/baseline`` (cycles/day).
     window_peaks : tuple of WindowPeak
         The strongest peaks of the sampling's spectral window, descending in amplitude
-        (the classic suspects when no light curve was supplied).
+        (for Gaia sampling, at most three from any one spin lobe; the classic suspects
+        when no light curve was supplied).
     candidates : tuple of AliasCandidate
         Every predicted competitor, sorted by :attr:`AliasCandidate.score` descending.
     ambiguous : bool
@@ -265,7 +313,9 @@ class AliasReport:
         Returns
         -------
         str
-            Multi-line text suitable for ``print()``.
+            Multi-line text suitable for ``print()``. The window peaks share one line,
+            except in a Gaia report that has more than six of them: those follow
+            their header in lines of four.
         """
         verdict = (
             f"AMBIGUOUS - a non-harmonic competitor scores >= {self.threshold:.2f}"
@@ -276,9 +326,16 @@ class AliasReport:
             f"Alias check: f = {self.best_frequency:.8g} c/d "
             f"(P = {self.best_period:.8g} d), statistic {self.best_power:.6g}",
             f"  Rayleigh 1/T = {self.rayleigh:.4g} c/d; verdict: {verdict}",
-            f"  window peaks{_SAMPLING_NOTE.get(self.sampling, '')}: "
-            f"{_format_window_peaks(self.window_peaks)}",
         ]
+        header = f"  window peaks{_SAMPLING_NOTE.get(self.sampling, '')}:"
+        peak_lines = _format_window_peaks(
+            self.window_peaks, wrap=self.sampling == "gaia"
+        )
+        if len(peak_lines) == 1:
+            lines.append(f"{header} {peak_lines[0]}")
+        else:
+            lines.append(header)
+            lines.extend(f"    {line}" for line in peak_lines)
         if not self.candidates:
             lines.append("  competitors: none in range")
             return "\n".join(lines)
@@ -303,10 +360,19 @@ class AliasReport:
         return "\n".join(lines)
 
 
-def _format_window_peaks(peaks: Sequence[WindowPeak]) -> str:
-    """One-line rendering of the window peaks for :meth:`AliasReport.summary`."""
+def _format_window_peaks(
+    peaks: Sequence[WindowPeak], *, wrap: bool = False
+) -> list[str]:
+    """The window peaks for :meth:`AliasReport.summary`: one line, or several.
+
+    Gaia's twelve peaks would make one line some 300 characters long, so with
+    ``wrap`` a list longer than :data:`_SUMMARY_ONE_LINE_PEAKS` comes back as lines of
+    :data:`_SUMMARY_PEAKS_PER_LINE` peaks, each but the last ending in a comma.
+    Without it (ground-based reports, however many peaks they keep) the list stays on
+    the single line 1.3.0 printed.
+    """
     if not peaks:
-        return "none"
+        return ["none"]
     parts = []
     for peak in peaks:
         ratio = (
@@ -315,7 +381,13 @@ def _format_window_peaks(peaks: Sequence[WindowPeak]) -> str:
             else ""
         )
         parts.append(f"{peak.frequency:.6g} c/d{ratio}")
-    return ", ".join(parts)
+    if not wrap or len(parts) <= _SUMMARY_ONE_LINE_PEAKS:
+        return [", ".join(parts)]
+    step = _SUMMARY_PEAKS_PER_LINE
+    return [
+        ", ".join(parts[i : i + step]) + ("," if i + step < len(parts) else "")
+        for i in range(0, len(parts), step)
+    ]
 
 
 def _sampling(data: Any) -> tuple[FloatArray, FloatArray | None]:
@@ -330,8 +402,26 @@ def _sampling(data: Any) -> tuple[FloatArray, FloatArray | None]:
     return finite.time, finite.error
 
 
-def _resolve_sampling(sampling: str, data: Any) -> str:
-    """``"ground"`` or ``"gaia"``; ``"auto"`` reads the survey from ``data.meta``."""
+def _meta_survey(obj: Any) -> Any:
+    """``obj.meta["survey"]``, or ``None``."""
+    meta = getattr(obj, "meta", None)
+    return meta.get("survey") if isinstance(meta, Mapping) else None
+
+
+def _data_survey(data: Any) -> Any:
+    """The survey ``data`` names: its own ``meta["survey"]``, or the one every band of a
+    ``{band: LightCurve}`` mapping names (a Gaia reader's bands carry it too)."""
+    survey = _meta_survey(data)
+    if survey is None and isinstance(data, Mapping) and data:
+        surveys = {repr(_meta_survey(band)) for band in data.values()}
+        if len(surveys) == 1:
+            survey = _meta_survey(next(iter(data.values())))
+    return survey
+
+
+def _resolve_sampling(sampling: str, data: Any, pg: Any = None) -> str:
+    """``"ground"`` or ``"gaia"``. ``"auto"`` reads the survey ``data`` names (see
+    :func:`_data_survey`) or, when it names none, the periodogram's ``meta``."""
     if sampling in ("ground", "gaia"):
         return sampling
     if sampling != "auto":
@@ -339,8 +429,9 @@ def _resolve_sampling(sampling: str, data: Any) -> str:
             "alias_diagnostics: sampling must be 'auto', 'ground' or 'gaia', "
             f"got {sampling!r}"
         )
-    meta = getattr(data, "meta", None)
-    survey = meta.get("survey") if isinstance(meta, Mapping) else None
+    survey = _data_survey(data)
+    if survey is None:
+        survey = _meta_survey(pg)
     if isinstance(survey, str) and survey.lower().startswith("gaia"):
         return "gaia"
     return "ground"
@@ -362,8 +453,11 @@ def _measured_window_peaks(
     (``|W(0)| = 1`` by construction, and it is not an alias spacing) and is dropped.
     Reported peaks are additionally required to be two Rayleigh widths apart so that
     the fine structure of one lobe cannot fill the list. For Gaia sampling each spin
-    harmonic's lobe is broader than that (its fine structure spreads over a few per
-    cent), so only the strongest peak of each lobe is kept.
+    harmonic's lobe is broader than that: the scan pattern repeats around every tooth
+    of the comb, so a lobe holds several near-equal peaks about 0.01 c/d apart. Those
+    are distinct alias spacings, not one peak's sidelobes, so up to
+    :data:`_GAIA_PEAKS_PER_SPIN_LOBE` of each lobe are kept (see
+    :func:`_gaia_window_selection`).
 
     A sampling with no positive baseline, or one so short that the whole window band
     lies inside the DC lobe (``window_max_frequency <= 2/baseline``: about 26 minutes
@@ -392,12 +486,10 @@ def _measured_window_peaks(
         candidates = candidates[keep]
     if candidates.size == 0 or max_window_peaks <= 0:
         return ()
-    wanted = max_window_peaks if sampling != "gaia" else max(8 * max_window_peaks, 40)
-    chosen = select_top_peaks(
-        window.frequency, window.amplitude, candidates, wanted, separation
+    select = _gaia_window_selection if sampling == "gaia" else select_top_peaks
+    chosen = select(
+        window.frequency, window.amplitude, candidates, max_window_peaks, separation
     )
-    if sampling == "gaia":
-        chosen = _one_per_spin_lobe(window.frequency, chosen)[:max_window_peaks]
     if chosen.size == 0:
         return ()
     strongest = float(window.amplitude[chosen[0]])
@@ -415,28 +507,53 @@ def _measured_window_peaks(
     )
 
 
+def _spin_harmonics(frequency: FloatArray) -> np.ndarray:
+    """The Gaia spin harmonic whose lobe holds each frequency, 0 for none."""
+    f = np.asarray(frequency, dtype=np.float64)
+    order = np.rint(f / GAIA_SPIN_CPD)
+    inside = (order >= 1) & (
+        np.abs(f - order * GAIA_SPIN_CPD) <= _GAIA_SPIN_LOBE * GAIA_SPIN_CPD
+    )
+    return np.where(inside, order, 0).astype(np.int64)
+
+
 def _spin_harmonic(frequency: float) -> int:
     """The Gaia spin harmonic whose lobe holds ``frequency``, or 0 for none."""
-    order = int(round(frequency / GAIA_SPIN_CPD))
-    if order < 1 or abs(frequency - order * GAIA_SPIN_CPD) > (
-        _GAIA_SPIN_LOBE * GAIA_SPIN_CPD
-    ):
-        return 0
-    return order
+    return int(_spin_harmonics(np.asarray([frequency], dtype=np.float64))[0])
 
 
-def _one_per_spin_lobe(frequency: FloatArray, chosen: np.ndarray) -> np.ndarray:
-    """``chosen`` (strongest first) keeping only each spin lobe's strongest peak."""
-    seen: set[int] = set()
-    keep = []
-    for index in chosen:
-        order = _spin_harmonic(float(frequency[index]))
-        if order:
-            if order in seen:
-                continue
-            seen.add(order)
-        keep.append(index)
-    return np.asarray(keep, dtype=np.intp)
+def _gaia_window_selection(
+    frequency: FloatArray,
+    amplitude: FloatArray,
+    candidates: np.ndarray,
+    n_peaks: int,
+    min_separation: float,
+) -> np.ndarray:
+    """Strongest window peaks of Gaia sampling, a few from each spin lobe at most.
+
+    Greedy like :func:`~cuperiod.core.peaks.select_top_peaks` -- strongest first, each
+    at least ``min_separation`` from those already chosen -- except that a spin lobe
+    gives at most :data:`_GAIA_PEAKS_PER_SPIN_LOBE` peaks. The cap is applied during
+    the walk rather than to a pre-cut list, so a weak lobe (4 or 24 c/d) is still
+    reached however many peaks the strong lobes have.
+    """
+    if n_peaks <= 0 or candidates.size == 0:
+        return np.empty(0, dtype=np.int64)
+    ordered = candidates[np.argsort(amplitude[candidates])[::-1]]
+    lobes = _spin_harmonics(frequency[ordered])
+    taken: dict[int, int] = {}
+    chosen: list[int] = []
+    for index, lobe in zip(ordered.tolist(), lobes.tolist(), strict=True):
+        if lobe and taken.get(lobe, 0) >= _GAIA_PEAKS_PER_SPIN_LOBE:
+            continue
+        if any(abs(frequency[index] - frequency[j]) < min_separation for j in chosen):
+            continue
+        chosen.append(index)
+        if lobe:
+            taken[lobe] = taken.get(lobe, 0) + 1
+        if len(chosen) >= n_peaks:
+            break
+    return np.asarray(chosen, dtype=np.int64)
 
 
 def _classic_window_peaks(
@@ -620,13 +737,27 @@ def _optima(pg: Periodogram) -> tuple[FloatArray, FloatArray]:
     return pg.frequency[indices], pg.power[indices]
 
 
+def _default_window_max_frequency(sampling: str, pg: Periodogram, f0: float) -> float:
+    """Top of the window grid (cycles/day) when the caller gives none.
+
+    Ground-based: :data:`_GROUND_WINDOW_MAX_FREQUENCY`. Gaia: the periodogram's top
+    frequency plus ``|f0|``, the largest spacing ``f_w`` whose alias ``|f0 - f_w|``
+    still lands on the grid. A fixed limit would not do for Gaia, whose spin lobes do
+    not fade with frequency: the 40 c/d lobe is about as strong as the 12 c/d one, and
+    its aliases reach a 25 c/d grid from any ``f0`` above 15 c/d.
+    """
+    if sampling == "gaia":
+        return float(pg.frequency[-1]) + abs(f0)
+    return _GROUND_WINDOW_MAX_FREQUENCY
+
+
 def alias_diagnostics(
     pg: Periodogram,
     data: Any = None,
     *,
     frequency: float | None = None,
     threshold: float = 0.7,
-    max_window_peaks: int = 5,
+    max_window_peaks: int | None = None,
     harmonics: Sequence[int] = (2, 3),
     window_max_frequency: float | None = None,
     backend: str = "auto",
@@ -651,24 +782,34 @@ def alias_diagnostics(
         into one sampling). When given, the alias spacings are *measured* from this
         sampling's spectral window. When omitted, the classic suspects of the
         ``sampling`` stand in -- ground-based: sidereal day, solar day, synodic
-        month, year; Gaia: :data:`GAIA_WINDOW_FREQUENCIES` -- and window amplitudes
-        are reported as NaN.
+        month, year; Gaia: the spin lobes at 12.006, 39.995, 27.992, 16.008, 23.991
+        and 4.002 c/d, then the precession-year beats at 7.8, 6.8 and 3.8 cycles per
+        year (``cuperiod.diagnostics.GAIA_WINDOW_FREQUENCIES``) -- and window
+        amplitudes are reported as NaN.
     frequency : float, optional
         Frequency to diagnose in cycles/day. Defaults to the periodogram's best peak.
     threshold : float, default 0.7
         Score at or above which a non-harmonic competitor makes the result
         :attr:`~AliasReport.ambiguous`.
-    max_window_peaks : int, default 5
-        How many window peaks to use (strongest first).
+    max_window_peaks : int, optional
+        How many window peaks to use (strongest first). The default is 5 for
+        ground-based sampling and 12 for Gaia, whose window has more strong spacings:
+        five strong spin lobes and the scan pattern, each with several near-equal
+        peaks. For Gaia at most three peaks come from any one spin lobe, so that the
+        strongest lobes cannot crowd out the others.
     harmonics : sequence of int, default (2, 3)
         Harmonic orders ``n``: both ``n*f0`` and ``f0/n`` are tested. Orders below 2
         are ignored.
     window_max_frequency : float, optional
-        Upper limit of the spectral-window grid in cycles/day. The default, 5.5,
-        covers the daily comb through its fifth multiple; for Gaia sampling it is
-        16.5, which covers the spin comb through its fourth harmonic. A run shorter
-        than ``2/window_max_frequency`` days (about 26 minutes at 5.5) has no window
-        peak above the DC lobe below this limit, and reports none: raise it for fast
+        Upper limit of the spectral-window grid in cycles/day. For ground-based
+        sampling the default is 5.5, the daily comb through its fifth multiple. For
+        Gaia it is the periodogram's top frequency plus the diagnosed frequency, the
+        largest spacing whose alias can still land on the grid, because Gaia's spin
+        lobes do not fade with frequency (40 c/d is about as strong as 12 c/d). With
+        the 25 c/d Gaia grid the check then takes about as long as a GLS periodogram
+        of the same light curve. A run shorter than
+        ``2/window_max_frequency`` days (about 26 minutes at 5.5) has no window peak
+        above the DC lobe below this limit, and reports none: raise it for fast
         photometry.
     backend : str, default "auto"
         Backend for the spectral window (see
@@ -676,10 +817,15 @@ def alias_diagnostics(
         ``data`` is None.
     sampling : {"auto", "ground", "gaia"}, default "auto"
         Which kind of sampling the window peaks are named after (and, without
-        ``data``, which suspects stand in). ``"auto"`` is ``"gaia"`` when ``data``
-        is a light curve whose ``meta["survey"]`` names Gaia (as those from
-        :func:`cuperiod.read_gaia_epoch_photometry` do), else ``"ground"``. See the
-        module notes for Gaia's scanning-law window.
+        ``data``, which suspects stand in). ``"auto"`` is ``"gaia"`` when the
+        survey ``data`` names -- its ``meta["survey"]``, or the one every band of
+        a ``{band: LightCurve}`` mapping names -- is Gaia (as for light curves from
+        :func:`cuperiod.read_gaia_epoch_photometry` and their bands); when ``data``
+        names no survey (or is omitted), the periodogram's ``meta["survey"]``
+        decides, which a periodogram of such a light curve carries. Otherwise it
+        is ``"ground"``. Gaia's
+        scanning-law window is described in the :doc:`Gaia guide </guide/gaia>`,
+        under "Aliases from the scanning law".
 
     Returns
     -------
@@ -710,11 +856,16 @@ def alias_diagnostics(
     """
     if pg.size == 0:
         raise ValueError("alias_diagnostics: the periodogram is empty")
-    sampling_kind = _resolve_sampling(sampling, data)
-    if window_max_frequency is None:
-        window_max_frequency = _WINDOW_MAX_FREQUENCY[sampling_kind]
-    if data is not None and not (
-        np.isfinite(window_max_frequency) and window_max_frequency > 0.0
+    sampling_kind = _resolve_sampling(sampling, data, pg)
+    n_window_peaks = (
+        _MAX_WINDOW_PEAKS[sampling_kind]
+        if max_window_peaks is None
+        else int(max_window_peaks)
+    )
+    if (
+        data is not None
+        and window_max_frequency is not None
+        and not (np.isfinite(window_max_frequency) and window_max_frequency > 0.0)
     ):
         raise ValueError(
             "alias_diagnostics: window_max_frequency must be a positive finite "
@@ -722,13 +873,15 @@ def alias_diagnostics(
         )
     rayleigh = 1.0 / pg.baseline if pg.baseline > 0.0 else float("inf")
     f0, best_power = _reference(pg, frequency, rayleigh)
+    if window_max_frequency is None:
+        window_max_frequency = _default_window_max_frequency(sampling_kind, pg, f0)
 
     window_peaks = (
-        _classic_window_peaks(max_window_peaks, sampling_kind)
+        _classic_window_peaks(n_window_peaks, sampling_kind)
         if data is None
         else _measured_window_peaks(
             data,
-            max_window_peaks=max_window_peaks,
+            max_window_peaks=n_window_peaks,
             window_max_frequency=window_max_frequency,
             backend=backend,
             sampling=sampling_kind,

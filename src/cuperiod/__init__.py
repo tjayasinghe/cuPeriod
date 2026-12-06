@@ -64,6 +64,7 @@ from cuperiod.core.grid import (
 )
 from cuperiod.core.lightcurve import LightCurve, MultiBandLightCurve
 from cuperiod.core.result import MultiResult, Peak, Periodogram
+from cuperiod.core.votable import VOTableError
 from cuperiod.diagnostics import (
     AliasCandidate,
     AliasReport,
@@ -147,6 +148,7 @@ from cuperiod.prewhiten import (
     spectral_window,
 )
 from cuperiod.surveys.gaia import (
+    download_gaia_error_renormalisation,
     iter_gaia_epoch_photometry,
     read_gaia_epoch_photometry,
 )
@@ -233,6 +235,7 @@ __all__ = [
     "TLSSettings",
     "UnknownMethodError",
     "VariationResult",
+    "VOTableError",
     "WindowPeak",
     "WWZResult",
     "alias_diagnostics",
@@ -252,6 +255,7 @@ __all__ = [
     "default_frequency_grid",
     "detectable_pdot",
     "detrend",
+    "download_gaia_error_renormalisation",
     "echelle",
     "eddington_plakidis",
     "find_period_spacing",

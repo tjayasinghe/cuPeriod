@@ -6,6 +6,11 @@ All notable changes to cuPeriod are documented here. The format is based on
 
 ## [Unreleased]
 
+Everything below is measured against 1.3.0. The Gaia readers, the survey search
+ceiling, the Gaia alias labels, the astrometry package and VOTable input are new in
+this release and are described under Added as they now behave; Changed and Fixed list
+only what moves for code and data that worked with 1.3.0.
+
 ### Added
 
 #### Gaia DR4 epoch photometry
@@ -15,29 +20,70 @@ All notable changes to cuPeriod are documented here. The format is based on
   Gaia archive's DataLink files into `G`/`BP`/`RP` multi-band light curves: DR4's
   one-row-per-transit table with per-band columns and per-band times, in both DataLink
   structures (one VOTable per source with `source_id` as a PARAM, or one table for many
-  sources). It also reads `.zip` downloads, folders, globs, tables, astroquery's
-  `Gaia.load_data` dictionary, and the DR3 flat and array layouts. Times become BJD_TDB
-  (IAU 2006 TCB->TDB; `time="bjd_tcb"` or `"gaia"` keep TCB). Points without a
-  measurement are dropped, and `reject=` chooses the flag policy: DR3 variability
-  rejections by default; DR4 photometric-processing exclusions on request. Batch runs
-  are keyed by `source_id`.
-- **ESA's DR4 epoch-error renormalisation, bundled and on by default.** cuPeriod ships
-  unmodified copies of ESA's coefficient tables (G per transit, BP, RP; ESA/Gaia/DPAC/CU5,
-  under the Gaia data licence, with ESA's readme and a provenance notice in
-  `cuperiod/surveys/data/`). The Gaia readers apply them to DR4 data unless
-  `error_renormalisation=None`, and record `meta["errors_renormalised"]`.
-  `GaiaErrorRenormalisation.read` loads a newer ESA archive in their place.
+  sources), and the DR3 flat and array layouts. It takes files (VOTable, ECSV, CSV,
+  FITS, Parquet; `.gz`/`.bz2`/`.xz` compressed or not), `.zip` downloads, folders,
+  globs, tables, `{column: array}` mappings, astroquery's `Gaia.load_data` dictionary
+  (VOTable `TableElement`s, PARAMs kept, or astropy tables) and lists of these. Times
+  become BJD_TDB (IAU 2006 TCB->TDB; `time="bjd_tcb"` or `"gaia"` keep TCB). Points
+  without a measurement are dropped, and `reject=` chooses the flag policy: DR3
+  variability rejections by default; DR4 photometric-processing exclusions on request.
+  Batch runs are keyed by `source_id`; a per-source table that has lost its
+  `source_id` PARAM takes it from its DataLink file name. Every band's light curve
+  carries the source's `meta` (survey, `source_id`, search ceiling) and its own
+  `errors_renormalised`.
+- **Mixed and damaged downloads.** Inside a zip, folder, glob, list or astroquery's
+  dictionary, tables of other Gaia products (epoch astrometry, XP spectra, RVS, MCMC
+  samples, …; recognised by their columns or DataLink file name) are passed over and
+  named in one warning. `on_error="raise"|"warn"|"skip"` (default `"raise"`) decides
+  what a file or zip member that cannot be read does (truncated, corrupt, a damaged
+  compressed stream, a service's error document): raise a `ValueError` naming it
+  (`<file>: cannot be read (...)`), or be passed over, with a warning or silently.
+- **ESA's DR4 epoch-error renormalisation, downloaded once and then applied by
+  default.** ESA asks users of DR4 epoch photometry to add an extra flux error in
+  quadrature, from tables it publishes under the Gaia data licence (CC BY-NC 3.0 IGO,
+  non-commercial). cuPeriod does not ship them and contains no ESA data.
+  `cuperiod.download_gaia_error_renormalisation(destination=None, *, url=...,
+  overwrite=False)` downloads ESA's zip
+  (`cuperiod.surveys.GAIA_DR4_RENORMALISATION_URL`) into cuPeriod's cache folder
+  (`CUPERIOD_CACHE_DIR`, else `%LOCALAPPDATA%\cuperiod`, `~/Library/Caches/cuperiod`,
+  or `$XDG_CACHE_HOME/cuperiod` / `~/.cache/cuperiod`), checks that it is ESA's
+  archive, and returns its path. The readers' default,
+  `error_renormalisation="auto"`, then applies to DR4 data the tables
+  `cuperiod.surveys.find_gaia_error_renormalisation()` names: the zip or folder in
+  `CUPERIOD_GAIA_RENORMALISATION`, else the cached download. Without them DR4 errors
+  are read as published, with one `UserWarning` per session. `None` turns the
+  correction off; a path, or tables loaded with `GaiaErrorRenormalisation.read` (a
+  read-only, picklable object), applies those tables. `meta["errors_renormalised"]`
+  records the outcome. Credit ESA/Gaia/DPAC/CU5 and cite *Gaia Data Release 4:
+  Photometric calibrations and catalogue* (D. W. Evans et al.) when you use them.
 - **Survey search ceilings.** A light curve may carry
-  `meta["default_maximum_frequency"]`, and every method's automatic grid stops there
-  unless the settings set `maximum_frequency` or `nyquist_factor`. Gaia light curves
-  carry 25 c/d. GLS's astropy-style ceiling, `5 N / (2 baseline)`, is about 0.2 c/d for
-  Gaia sampling and would search no period under four days.
+  `meta["default_maximum_frequency"]` (cycles/day). The automatic grids of
+  `periodogram` and `batch_periodograms` stop there, and so do those of `pdot_search`,
+  `batch_pdot` and `period_profile` run without a period and `sliding_periodogram`'s
+  shared frequency axis, unless the settings set `maximum_frequency` or
+  `nyquist_factor` or a `grid=` is given. BLS and TLS keep their own period ranges,
+  and `wwz` its own grid. When used, the value must be a finite frequency above 0
+  (`ValueError` otherwise). `cuperiod grid-info` and the LINCC per-curve kernel's
+  single-band path honour it too, and a `{band: LightCurve}` mapping passes on the
+  survey keys every band agrees on (`survey`, the ceiling, `time_system`, `id`,
+  `source_id`), so `dict(lc.bands)` of a Gaia curve keeps its ceiling. Gaia light
+  curves carry 25 c/d: GLS's astropy-style
+  ceiling, `5 N / (2 baseline)`, is about 0.05-0.15 c/d for a DR4 G-band curve and
+  0.15-0.45 c/d for the stacked G/BP/RP curve, and would search nothing shorter than
+  about 2-20 days.
 - **Gaia scanning-law aliases in `alias_diagnostics`** (`sampling="auto"|"ground"|"gaia"`).
-  On Gaia light curves the window is measured to 16.5 c/d. Its peaks are named
-  `gaia-spin` (the 4.002 c/d spin comb, strongest at 12 and 16 c/d) and `gaia-scan`
-  (revisits and the 63-day precession beating with the year), with one peak per spin
-  lobe. The labels come from the window measured on 456 Gaia DR3 sources.
-  `AliasReport.sampling` records the choice.
+  On Gaia light curves the window is measured up to the periodogram's highest
+  frequency plus the diagnosed one, twelve window peaks are kept (up to three from each
+  spin lobe, whose near-equal peaks are distinct alias spacings), and they are named
+  `gaia-spin` (the comb of Gaia's 6.004-h rotation, strongest in the 12, 40, 28 and
+  16 c/d lobes) and `gaia-scan` (revisits and the 63-day precession beating with the
+  year). The labels come from the window measured on 164 Gaia DR3 G-band samplings and
+  the 12 DR4 pre-release samplings. `"auto"` recognises Gaia from the survey the light
+  curve names (or every band of a `{band: LightCurve}` mapping) or, failing that, from
+  the periodogram's `meta["survey"]`. Without a light curve,
+  `cuperiod.diagnostics.GAIA_WINDOW_FREQUENCIES` stands in. `AliasReport.sampling`
+  records the choice, and `summary()` prints a Gaia window-peak list longer than six
+  four to a line.
 
 #### Astrometric orbits (Gaia DR4 epoch astrometry)
 
@@ -46,39 +92,103 @@ All notable changes to cuPeriod are documented here. The format is based on
   model plus a circular photocentre orbit (four linear Thiele-Innes constants) and
   reports the drop in chi-square (`normalization="standard"`, `"chi2"` or `"f"`).
   The frequency-dependent normal equations are weighted trigonometric sums, evaluated
-  by the GLS NUFFT engine (finufft on the CPU, cufinufft on the GPU) or exactly
-  (`backend="numpy"`, any grid), with a 4x4 Schur complement per frequency. The direct
-  sums match a full least-squares fit at every frequency to 1e-13; the NUFFTs match
-  them to 1e-8.
+  by the GLS NUFFT engine (finufft on the CPU, cufinufft on the GPU) or directly
+  (`backend="numpy"`, any grid), with a 4x4 Schur complement per frequency; where that
+  block is nearly singular (below about half a cycle over the baseline, and next to one
+  cycle per year) the drop is evaluated by orthogonalising the orbit columns against
+  the single-star design instead. The direct evaluation matches full least-squares fits
+  to 1e-12 of the largest Delta chi^2 and 2e-11 of the value at any frequency where it
+  exceeds a thousandth of the largest (simulated and DR4 pre-release data, 1e-4 to 2000
+  cycles over the baseline); the NUFFTs match it to about 5e-9 of the largest and 2e-8
+  of the local value. Frequencies below the default grid, down to 0, are evaluated to
+  the same precision. An explicit CPU backend never imports cupy or probes for a GPU.
 - **`fit_astrometry`**: the weighted least-squares solution at one frequency (or the
   single star), with photocentre semi-major axis, inclination and significance
-  `a0/sigma(a0)` from the orbit constants (`AstrometricFit`).
+  `a0/sigma(a0)` from the orbit constants (`AstrometricFit`). It solves through a
+  singular-value decomposition of the column-scaled design, so the covariance stays
+  correct at trial periods of a thousand baselines and more.
 - **`AlongScanSeries`**: the one-dimensional astrometry of one source (time,
-  abscissa, error, scan angle, parallax factor, nuisance terms, reference epoch).
+  abscissa, error, scan angle, parallax factor, nuisance terms, reference epoch). A
+  nuisance column may not take a fitted parameter's name (`parallax`, `A`, …).
+  `nuisance_prior={name: sigma}` holds a nuisance coefficient to a Gaussian prior about
+  0: one pseudo-observation in every fit and in the periodogram's single-star model,
+  counted in a fit's `chi2` and `dof` (`AstrometricFit.n_prior`).
 - **Gaia DR4 epoch-astrometry reader** (`cuperiod.read_gaia_epoch_astrometry`,
   `iter_gaia_epoch_astrometry`). It reads DataLink `EPOCH_ASTROMETRY` files with
-  per-CCD arrays: barycentric times from the nanosecond TCB counts, AGIS's CCD
-  selection, the colour term, J2017.5 reference epoch, per-CCD or per-transit points.
-  It leaves out the source excess noise by default, since for a binary that noise is
-  the orbit. On ESA's June 2026 pre-release sample it reproduces DR4's published
-  parallaxes and proper motions to within 0.16 sigma, and the periodogram finds the
-  84-day and 581-day binaries (and Gaia BH3's long orbit) at power 0.59-0.95 against
-  at most 0.04 for the single stars.
+  per-CCD arrays: barycentric times from the nanosecond TCB counts and
+  `obs_time_bary_corr` (required), J2017.5 reference epoch, per-CCD or per-transit
+  points (`combine=`), and the colour term, whose coefficient is the correction added
+  to `nu_eff_used_in_astrometry` (their sum is DR4's pseudocolour). `ccds="agis"`
+  (default) takes AGIS's CCD selection; `"af"` and `"all"` add the CCDs and transits
+  AGIS rejected, screened for ESA's grossly wrong centroids (`outlier_threshold=10.0`).
+  The colour term carries AGIS's pseudocolour prior (`colour_prior=0.085` μm⁻¹,
+  `AGIS_COLOUR_PRIOR`). It leaves out the source excess noise by default, since for a
+  binary that noise is the orbit. Unreadable files and zip members are handled as in
+  the photometry reader (`on_error=`), and of a VOTable only the 13 of 37 columns the
+  reader uses are decoded (41% less memory on a multi-source file). On ESA's June 2026
+  pre-release sample it reproduces DR4's published parallaxes and proper motions to
+  within 0.014 sigma for the nine single stars (0.005 sigma with AGIS's weights,
+  `source_excess_noise=True`; 0.16 sigma without the colour prior), and the
+  periodogram finds the 84-day and 581-day
+  binaries at power 0.89 and 0.59, against at most 0.04 for the single stars. Gaia BH3
+  (4143 d) is longer than the data and shows only a plateau near one cycle per baseline
+  (power 0.95).
 
 #### Inputs
 
 - `MultiBandLightCurve.from_wide` builds a multi-band light curve from a table that keeps
   each band in its own columns (`g_time, g_mag, g_err, r_time, ...`).
-- VOTable files (`.xml`, `.vot`, `.votable`, optionally compressed) are read by
+- **VOTable files** (`.xml`, `.vot`, `.votable`, optionally compressed) are read by
   `LightCurve.from_file`/`MultiBandLightCurve.from_file`, folder scans, the CLI and the
-  GUI.
+  GUI, through one reader (`cuperiod.core.votable.read_votable`). Columns are named by
+  their FIELD `name`; the generic loaders take the first TABLE and do not copy its
+  PARAMs into the light curve's `meta` (`read_votable` returns them). A VOTable that
+  refers to its data by URL or file path (`<STREAM href=...>`) is refused by every
+  reader and never fetched, so opening a file (or a pre-whitening project that references one)
+  never reaches out to a server or reads other files. A service's error document
+  (`QUERY_STATUS="ERROR"`) raises `VOTableError` (a `ValueError` and `CuPeriodError`)
+  quoting the service; `cuperiod run` prints it as `Error: ...` and exits 1. A result
+  the service cut short (`QUERY_STATUS="OVERFLOW"`) is read with a warning. A file that
+  is not a readable VOTable, holds no table, or whose compressed content is damaged
+  raises `VOTableError` (also `cuperiod.VOTableError`) naming it. Folder scans take
+  `.vot`/`.votable` files by name, and `.xml` files only when their root element is
+  `VOTABLE`. `read_votable(columns=...)` decodes only the FIELDs a caller names (or a
+  function of the FIELD names picks) in a single-TABLE file.
 
 ### Changed
 
-- `alias_diagnostics(window_max_frequency=None)` is the new default: 5.5 c/d, as before,
-  for ground-based sampling, and 16.5 c/d for Gaia sampling.
-- A column-resolution error on a Gaia epoch-photometry table now names
-  `read_gaia_epoch_photometry`.
+- **Gaia tables in the generic loaders.** Without an explicit `ColumnMap`,
+  `LightCurve.from_file`/`from_dataframe`/`from_fits`,
+  `MultiBandLightCurve.from_file`/`from_dataframe`, `to_input`/`periodogram` on a table,
+  batch file loads and the CLI warn when a table looks like Gaia epoch photometry (its
+  times stay on Gaia's scale, its flags are ignored and no Gaia search ceiling is set)
+  or epoch astrometry, and name the dedicated reader. The light curves returned are
+  unchanged. A column-resolution error on such a table names
+  `read_gaia_epoch_photometry`, or `read_gaia_epoch_astrometry` and
+  `astrometric_periodogram`.
+- **Folder scans** (`batch_periodograms`, `batch_prewhiten`, `batch_pdot` and their
+  commands, the GUI's *Open folder*) also take VOTables, as above. A `.vot`, `.votable`
+  or VOTable `.xml` file that is not a light curve is recorded as a failure, like any
+  file that fails to load.
+- **GUI.** A FITS, ECSV, VOTable or compressed file whose columns are not detected now
+  opens the import dialog, previewing the whole table, instead of only warning, and a
+  failed batch file of these formats offers *Choose columns…*. A Gaia epoch table gets
+  a warning that points to its reader instead. Plain warnings from a file's reader
+  (such as a VOTable's OVERFLOW) are shown as load notes.
+- `alias_diagnostics(window_max_frequency=None, max_window_peaks=None)` are the new
+  defaults: 5.5 c/d and five peaks for ground-based sampling, as before, and the Gaia
+  values above for Gaia sampling. Ground-based reports are unchanged.
+- `to_input` (and so `periodogram` and the batch functions) builds a
+  `MultiBandLightCurve` from a `{band: LightCurve}` mapping with the `survey`,
+  `default_maximum_frequency`, `time_system`, `id` and `source_id` values every band's
+  `meta` agrees on; its `meta` was empty.
+
+### Fixed
+
+- **Damaged project data.** `PreWhitenSession.load` let a referenced data file's
+  decompressor errors (`zlib.error`, `EOFError`, `lzma.LZMAError`, e.g. from a corrupt
+  `star.fits.gz` or a cut-off `star.ecsv.gz`) and a reader's `NotImplementedError`
+  escape; they are now `ProjectError`, as documented.
 
 ## [1.3.0] - 2026-10-27
 

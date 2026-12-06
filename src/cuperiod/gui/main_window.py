@@ -63,8 +63,14 @@ import numpy as np
 from pydantic_settings import BaseSettings
 
 from cuperiod.core._typing import FloatArray
-from cuperiod.core.columns import ColumnMap, Domain
+from cuperiod.core.columns import (
+    _ASTROMETRY_HINT,
+    _SURVEY_HINT_PREFIX,
+    ColumnMap,
+    Domain,
+)
 from cuperiod.core.config import PreWhitenSettings
+from cuperiod.core.errors import ColumnResolutionError
 from cuperiod.core.lightcurve import LightCurve, MultiBandLightCurve, _scan_suffix
 from cuperiod.core.result import Peak, Periodogram
 from cuperiod.gui.appinfo import version_label
@@ -78,6 +84,7 @@ from cuperiod.gui.loaders import (
     enumerate_sources,
     load_path,
     preview_file,
+    preview_table,
 )
 from cuperiod.gui.models import COMBINED_BAND, STACKED_BAND, LoadedCurve, SourceItem
 from cuperiod.gui.qt import Qt, QtCore, QtGui, QtWidgets, pg
@@ -209,6 +216,24 @@ _FAILURE_ADVICE: dict[str, str] = {
 
 _FAILURE_TYPE = re.compile(r"\b(" + "|".join(_FAILURE_ADVICE) + r")\b:")
 
+#: Said after a column-resolution error's pointer to a survey's own reader (Gaia's
+#: epoch photometry): those readers are Python functions the app does not call.
+_SURVEY_HINT_ADVICE = (
+    " The app cannot read this kind of file itself: run that reader from Python, "
+    "save its light curve to a file and open that. Renaming the columns would not "
+    "help: the reader also converts the survey's times, applies its quality flags "
+    "and sets the search range its sampling needs."
+)
+
+#: Said instead after the pointer for Gaia epoch astrometry: its reader returns
+#: positions, not a light curve, so there is nothing the app could open or search.
+_ASTROMETRY_HINT_ADVICE = (
+    " The app searches light curves only and has no astrometric search: run that "
+    "reader and cuperiod.astrometric_periodogram from Python. Choosing other columns "
+    "would not help: the table holds positions along Gaia's scan direction, not "
+    "brightness."
+)
+
 #: Where Help ▸ Documentation goes (the project's Read the Docs site).
 DOCS_URL = "https://cuperiod.readthedocs.io"
 
@@ -274,12 +299,26 @@ def explain_failure(message: str) -> tuple[str, str]:
     replaced by plain advice with a next step (keeping any ``Could not load ...:``
     context in front of it); anything else is shortened to a few lines. ``details`` is
     always the full original text, or ``""`` when the summary already is all of it.
+
+    A column-resolution error that names a survey's own reader ("This looks like Gaia
+    epoch photometry ...: read it with cuperiod.read_gaia_epoch_photometry(...)")
+    keeps that pointer in the summary instead of the generic advice to rename the
+    columns, which would load such a file wrongly. Epoch astrometry gets its own
+    advice: its reader returns no light curve the app could open.
     """
     text = message.strip()
     match = _FAILURE_TYPE.search(text)
     if match is not None:
         context = text[: match.start()].strip().rstrip(":").strip()
         advice = _FAILURE_ADVICE[match.group(1)]
+        hint_at = text.find(_SURVEY_HINT_PREFIX, match.end())
+        if match.group(1) == "ColumnResolutionError" and hint_at >= 0:
+            hint = text[hint_at:].strip()
+            advice = hint + (
+                _ASTROMETRY_HINT_ADVICE
+                if hint.startswith(_ASTROMETRY_HINT)
+                else _SURVEY_HINT_ADVICE
+            )
         summary = f"{context}: {advice}" if context else advice
         return summary, text
     summary = _shorten(text)
@@ -1750,7 +1789,8 @@ class MainWindow(QtWidgets.QMainWindow):
         The import dialog shows how the file reads and lets the user choose the
         time, brightness, error and band columns, the brightness scale and (for a
         text table) the delimiter and header row; the previous choice is offered
-        again. Files that cannot be previewed load as they are.
+        again. Files that cannot be previewed cheaply (FITS, ECSV, VOTable) load as
+        they are, and go through the dialog only when their columns are not detected.
         """
         preview = preview_file(path)
         if preview is None:
@@ -1770,6 +1810,33 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QSettings().setValue(_KEY_IMPORT, import_choice_to_json(choice))
         self._load_with(path, choice)
 
+    def _offer_columns(self, path: Path, exc: Exception) -> bool:
+        """Open the import dialog for a file loaded without one whose columns were not
+        detected (FITS, ECSV, VOTable: :func:`preview_file` does not preview them).
+
+        Returns whether the dialog was opened. A table that names a survey's own
+        reader (a Gaia epoch table) gets no dialog: no choice of columns reads it
+        right, and the warning says what does.
+        """
+        if not isinstance(exc, ColumnResolutionError):
+            return False
+        if _SURVEY_HINT_PREFIX in str(exc):
+            return False
+        preview = preview_table(path) if path.is_file() else None
+        if preview is None or not preview.columns:
+            return False
+        self._show_status(
+            f"cuPeriod could not tell which columns of {path.name} hold the time and "
+            "the brightness: choose them."
+        )
+        self._dialogs.import_file(
+            str(path),
+            preview,
+            lambda choice: self._on_import_choice(path, choice),
+            last=self._last_import(),
+        )
+        return True
+
     @staticmethod
     def _last_import() -> ImportChoice | None:
         return import_choice_from_json(QtCore.QSettings().value(_KEY_IMPORT))
@@ -1778,6 +1845,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             lc = choice.load(path) if choice is not None else load_path(path)
         except Exception as exc:  # noqa: BLE001 - surface any load error to the user
+            if choice is None and self._offer_columns(path, exc):
+                return
             self._warn(f"Could not load {path.name}:\n{type(exc).__name__}: {exc}")
             return
         if not self._check_usable(lc, path.name):
@@ -1927,6 +1996,9 @@ class MainWindow(QtWidgets.QMainWindow):
         item = sources[index]
         path = Path(item.key)
         preview = preview_file(path) if path.is_file() else None
+        if preview is None and path.is_file():
+            # FITS, ECSV, VOTable: not previewed cheaply, so read whole for the dialog.
+            preview = preview_table(path)
         if preview is None:
             self._show_status(f"{item.label} cannot be previewed.")
             return
@@ -2989,7 +3061,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self._source_browser.mark_failed(failed_source, summary)
             self._show_status(f"Load failed: {first_line}")
             action: tuple[str, Callable[[], None]] | None = None
-            if "ColumnResolutionError" in message:
+            # A table that names a survey's own reader (a Gaia epoch table) is not
+            # offered the import dialog, as when it is opened alone (_offer_columns):
+            # the banner says no choice of columns reads it right.
+            if (
+                "ColumnResolutionError" in message
+                and _SURVEY_HINT_PREFIX not in message
+            ):
                 action = (
                     "Choose columns…",
                     partial(self._choose_columns_for_source, failed_source),

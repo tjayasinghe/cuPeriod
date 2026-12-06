@@ -37,8 +37,15 @@ curve that ran failed.
 cuperiod run star.csv --method GLS,BLS --n-best 10
 ```
 
-Reads a CSV/ECSV/FITS/Parquet file, computes the method(s), and prints the ranked best
-periods for each.
+Reads a CSV/ECSV/FITS/Parquet/VOTable file, computes the method(s), and prints the
+ranked best periods for each. A VOTable that is a service's error document stops with
+`Error: <file>: the service reported an error: <message>` (exit status 1). Gaia epoch
+data need their own readers, in Python (see {doc}`gaia`). A Gaia DR3 flat epoch table is
+read here with a warning saying why it should not be. A DR4 epoch-photometry file, the
+format DataLink serves, is not read at all: the command stops with a usage error that
+names {func}`~cuperiod.read_gaia_epoch_photometry` (exit status 2). Epoch astrometry
+stops the same way, naming {func}`~cuperiod.read_gaia_epoch_astrometry` and
+{func}`~cuperiod.astrometric_periodogram` (see {doc}`astrometry`).
 
 ```{list-table}
 :header-rows: 1

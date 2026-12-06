@@ -40,6 +40,24 @@ def three_sources() -> list[dict[str, np.ndarray]]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def coefficients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> GaiaErrorRenormalisation:
+    """Made-up ESA-style tables that ``error_renormalisation="auto"`` applies
+    (through CUPERIOD_GAIA_RENORMALISATION), with the user's cache out of play."""
+    gf.isolate_renormalisation(monkeypatch, tmp_path / "cache")
+    archive = gf.write_coefficients(tmp_path / "auto-coefficients")
+    monkeypatch.setenv("CUPERIOD_GAIA_RENORMALISATION", str(archive))
+    return GaiaErrorRenormalisation.read(archive)
+
+
+def assert_same_times(got: np.ndarray, expected: np.ndarray) -> None:
+    # BJDs are ~2.46e6 d: np.allclose's default rtol (1e-5) would pass ~25 d apart,
+    # hiding a band given another band's times (26 s) or TCB for TDB (19 s).
+    np.testing.assert_allclose(got, expected, rtol=0.0, atol=1e-9)
+
+
 def write_standard(columns: dict[str, np.ndarray], path: Path) -> Path:
     gf.standard_votable(columns, path)
     return path
@@ -56,9 +74,11 @@ def test_tcb_offset_and_tdb_match_astropy() -> None:
     reference = Time(GAIA_TIME_ZERO, t, format="jd", scale="tcb").tdb
     expected = reference.jd1 + reference.jd2
     assert np.allclose(gaia_time_to_bjd(t), expected, rtol=0.0, atol=2e-9)
-    # TCB runs ahead of TDB by ~18.4-18.7 s over the mission, growing ~0.49 s/yr.
+    # TCB runs ahead of TDB by 18.4-21.1 s over DR4's 2014-2020 span, growing by
+    # ~0.49 s a year: 18.4-18.6 s in late 2014, 21.1 s by mid-2020 (t = 3700).
     shift_s = (t + GAIA_TIME_ZERO - gaia_time_to_bjd(t)) * 86400.0
     assert np.all(shift_s[:2] > 18.3) and np.all(shift_s[:2] < 18.7)
+    assert shift_s[2] == pytest.approx(21.1, abs=0.1)
     assert np.all(np.diff(shift_s) > 0.0)
 
 
@@ -78,7 +98,9 @@ def test_time_scale_is_validated() -> None:
 
 
 def test_standard_votable_reads_source_id_from_its_param(
-    tmp_path: Path, one_source: dict[str, np.ndarray]
+    tmp_path: Path,
+    one_source: dict[str, np.ndarray],
+    coefficients: GaiaErrorRenormalisation,
 ) -> None:
     path = write_standard(one_source, tmp_path / f"EPOCH_PHOTOMETRY-Gaia DR4 {SID}.xml")
     lc = read_gaia_epoch_photometry(path)
@@ -91,17 +113,17 @@ def test_standard_votable_reads_source_id_from_its_param(
     assert lc.meta["source"] == str(path)
     g = lc.bands["G"]
     assert g.n == one_source["g_obs_time"].size
-    assert np.allclose(g.time, gaia_time_to_bjd(one_source["g_obs_time"]))
+    assert_same_times(g.time, gaia_time_to_bjd(one_source["g_obs_time"]))
     flux = one_source["g_flux"].astype(np.float64)
-    # ESA's renormalisation (the bundled tables) is applied to DR4 by default.
-    sigma = GaiaErrorRenormalisation.bundled().apply(
-        "G", one_source["g_flux_error"], one_source["g_mag"]
-    )
+    # ESA's renormalisation (the tables "auto" finds) is applied to DR4 by default.
+    sigma = coefficients.apply("G", one_source["g_flux_error"], one_source["g_mag"])
     assert np.allclose(g.value, one_source["g_mag"])
     assert np.allclose(g.error, MAG_PER_DEX * sigma / flux)
     assert lc.meta["errors_renormalised"] is True
-    # Each band keeps its own observation times.
-    assert np.allclose(lc.bands["BP"].time, gaia_time_to_bjd(one_source["bp_obs_time"]))
+    # Each band keeps its own observation times (BP's are 26 s after G's here).
+    assert_same_times(lc.bands["BP"].time, gaia_time_to_bjd(one_source["bp_obs_time"]))
+    assert_same_times(lc.bands["RP"].time, gaia_time_to_bjd(one_source["rp_obs_time"]))
+    assert np.all(np.abs(lc.bands["BP"].time - g.time) * 86400.0 > 20.0)
 
 
 def test_compressed_votable(tmp_path: Path, one_source: dict[str, np.ndarray]) -> None:
@@ -225,23 +247,30 @@ def test_band_selection_and_single_band_output(
         read_gaia_epoch_photometry(table, bands=())
 
 
-def test_flux_domain_and_time_systems(one_source: dict[str, np.ndarray]) -> None:
+def test_flux_domain_and_time_systems(
+    one_source: dict[str, np.ndarray], coefficients: GaiaErrorRenormalisation
+) -> None:
     table = gf.gaia_table([one_source])
     lc = read_gaia_epoch_photometry(table, domain="flux", time="gaia")
     g = lc.bands["G"]
     assert g.domain is cup.Domain.FLUX
     assert np.allclose(g.value, one_source["g_flux"])
-    bundled = GaiaErrorRenormalisation.bundled()
     assert np.allclose(
-        g.error, bundled.apply("G", one_source["g_flux_error"], one_source["g_mag"])
+        g.error,
+        coefficients.apply("G", one_source["g_flux_error"], one_source["g_mag"]),
     )
     off = read_gaia_epoch_photometry(table, domain="flux", error_renormalisation=None)
     assert np.allclose(off.bands["G"].error, one_source["g_flux_error"])
     assert off.meta["errors_renormalised"] is False
-    assert np.allclose(g.time, one_source["g_obs_time"])
+    np.testing.assert_array_equal(g.time, one_source["g_obs_time"])
     assert lc.meta["time_system"] == "BJD_TCB - 2455197.5"
     tcb = read_gaia_epoch_photometry(table, time="bjd_tcb")
-    assert np.allclose(tcb.bands["G"].time, one_source["g_obs_time"] + GAIA_TIME_ZERO)
+    assert_same_times(tcb.bands["G"].time, one_source["g_obs_time"] + GAIA_TIME_ZERO)
+    assert_same_times(tcb.bands["BP"].time, one_source["bp_obs_time"] + GAIA_TIME_ZERO)
+    # TDB is TCB less 18-21 s.
+    tdb = read_gaia_epoch_photometry(table)
+    lag_s = (tcb.bands["G"].time - tdb.bands["G"].time) * 86400.0
+    assert np.all((lag_s > 18.3) & (lag_s < 21.2))
     with pytest.raises(ValueError, match="time must be"):
         read_gaia_epoch_photometry(table, time="mjd")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="Domain"):
@@ -249,7 +278,7 @@ def test_flux_domain_and_time_systems(one_source: dict[str, np.ndarray]) -> None
 
 
 def test_flux_over_error_alone_gives_the_magnitude_error(
-    one_source: dict[str, np.ndarray]
+    one_source: dict[str, np.ndarray], coefficients: GaiaErrorRenormalisation
 ) -> None:
     table = gf.gaia_table([one_source])
     table.remove_columns(["g_flux_error", "g_flux"])
@@ -260,9 +289,7 @@ def test_flux_over_error_alone_gives_the_magnitude_error(
     assert read_gaia_epoch_photometry(table).meta["errors_renormalised"] is False
     # ...but asking for it explicitly is an error.
     with pytest.raises(ColumnResolutionError, match="error_renormalisation"):
-        read_gaia_epoch_photometry(
-            table, bands="G", error_renormalisation=GaiaErrorRenormalisation.bundled()
-        )
+        read_gaia_epoch_photometry(table, bands="G", error_renormalisation=coefficients)
 
 
 # --- flags --------------------------------------------------------------------------
@@ -370,8 +397,11 @@ def test_dr3_array_rows_are_one_source_each(
     n1 = three_sources[1]["g_obs_time"].size
     assert curves[1].bands["G"].n == n1 - 3
     assert curves[1].bands["BP"].n == n1
-    assert np.allclose(
+    assert_same_times(
         curves[0].bands["G"].time, gaia_time_to_bjd(three_sources[0]["g_obs_time"])
+    )
+    assert_same_times(
+        curves[0].bands["RP"].time, gaia_time_to_bjd(three_sources[0]["rp_obs_time"])
     )
 
 
@@ -402,30 +432,10 @@ def test_dr3_arrays_written_as_text_in_a_csv(
 # --- error renormalisation ---------------------------------------------------------
 
 
-def write_coefficients(folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    rows = {
-        "Gfov": ("gfov_mag", [(13.0, 40.0), (15.0, 20.0), (17.0, 10.0)]),
-        "Bp": ("bp_mag", [(13.0, 90.0), (15.0, 60.0), (17.0, 50.0)]),
-        "Rp": ("rp_mag", [(13.0, 80.0), (15.0, 55.0), (17.0, 45.0)]),
-        "Gccd": ("gccd_mag", [(13.0, 1.0)]),
-    }
-    for name, (mag, pairs) in rows.items():
-        lines = [f"{mag},AdditionalFluxError,{mag}_lo,{mag}_hi"]
-        lines += [f"{m},{e},{m - 0.25},{m + 0.25}" for m, e in pairs]
-        (folder / f"AdditionalErrors{name}.csv").write_text("\n".join(lines) + "\n")
-    archive = folder.parent / "coefficients.zip"
-    with zipfile.ZipFile(archive, "w") as zf:
-        for file in folder.iterdir():
-            zf.write(file, f"dr4-coefficients/{file.name}")
-        zf.writestr("__MACOSX/dr4-coefficients/._AdditionalErrorsBp.csv", b"\x00")
-    return archive
-
-
 def test_error_renormalisation_adds_in_quadrature(
     tmp_path: Path, one_source: dict[str, np.ndarray]
 ) -> None:
-    archive = write_coefficients(tmp_path / "coefficients")
+    archive = gf.write_coefficients(tmp_path / "coefficients")
     model = GaiaErrorRenormalisation.read(archive)
     assert set(model.tables) == {"G", "BP", "RP"}
     # Linear interpolation, ends held.
@@ -457,7 +467,7 @@ def test_error_renormalisation_adds_in_quadrature(
 def test_error_renormalisation_is_for_dr4_only(
     tmp_path: Path, one_source: dict[str, np.ndarray]
 ) -> None:
-    archive = write_coefficients(tmp_path / "c")
+    archive = gf.write_coefficients(tmp_path / "c")
     with pytest.raises(ValueError, match="Gaia DR4"):
         read_gaia_epoch_photometry(
             gf.dr3_flat_table(one_source), error_renormalisation=archive
@@ -471,40 +481,9 @@ def test_error_renormalisation_is_for_dr4_only(
     assert np.allclose(dr3.bands["G"].error, expected)
 
 
-def test_bundled_tables_are_esas_unmodified() -> None:
-    import hashlib
-    from importlib.resources import files
-
-    folder = files("cuperiod.surveys.data")
-    digests = {
-        "AdditionalErrorsGfov.csv":
-            "ab1ace3f92c9f65d21ef4b0be7441d3fd6da8c5d452b4f6a5aa718004ee86bf3",
-        "AdditionalErrorsBp.csv":
-            "183f0ec132f6f8b8ec485e12602d3df44067b08239b1a9f73232e5ef7e691617",
-        "AdditionalErrorsRp.csv":
-            "32742745c74946e10ee024f07d50798f91e40cc872ae3617a6a3e8ea8ad61537",
-    }
-    for name, digest in digests.items():
-        data = folder.joinpath(name).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == digest
-        assert digest in folder.joinpath("NOTICE.md").read_text(encoding="utf-8")
-    assert "ESA/Gaia/DPAC/CU5" in folder.joinpath("ESA-README.txt").read_text(
-        encoding="utf-8"
-    )
-    bundled = GaiaErrorRenormalisation.bundled()
-    assert bundled is GaiaErrorRenormalisation.bundled()  # loaded once
-    sizes = {band: mag.size for band, (mag, _extra) in bundled.tables.items()}
-    assert sizes == {"G": 36, "BP": 40, "RP": 39}
-    # Spot values from ESA's tables (e-/s at the bin centre, held past the ends).
-    assert bundled.extra_error("G", [15.25])[0] == pytest.approx(21.653834493477053)
-    assert bundled.extra_error("BP", [15.25])[0] == pytest.approx(69.2228091522453)
-    assert bundled.extra_error("RP", [15.25])[0] == pytest.approx(54.384011845604206)
-    assert bundled.extra_error("G", [2.0])[0] == pytest.approx(9645255.810758168)
-
-
 def test_incomplete_coefficient_archive(tmp_path: Path) -> None:
     folder = tmp_path / "partial"
-    write_coefficients(folder)
+    gf.write_coefficients(folder)
     (folder / "AdditionalErrorsRp.csv").unlink()
     with pytest.raises(ValueError, match="RP"):
         GaiaErrorRenormalisation.read(folder)

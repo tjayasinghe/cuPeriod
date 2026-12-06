@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -130,3 +131,116 @@ def test_folder_scans_take_votables(tmp_path: Path) -> None:
     (tmp_path / "c.json").write_text("{}")
     keys = [key for key, _source in resolve_inputs(tmp_path)]
     assert keys == ["a", "b"]
+
+
+# --- Gaia tables through the generic loaders ------------------------------------------
+
+
+def _dr3_flat(tmp_path: Path, suffix: str) -> Path:
+    import gaia_fixtures as gf
+
+    table = gf.dr3_flat_table(
+        gf.source_columns(42, period=0.31, n_visits=20), reject_every=7
+    )
+    path = tmp_path / f"EPOCH_PHOTOMETRY-Gaia DR3 42{suffix}"
+    table.write(path, format="votable" if suffix == ".xml" else None)
+    return path
+
+
+def _messages(record: list[warnings.WarningMessage]) -> list[str]:
+    return [str(w.message) for w in record if issubclass(w.category, UserWarning)]
+
+
+@pytest.mark.parametrize("suffix", [".xml", ".csv", ".ecsv"])
+def test_generic_loaders_warn_on_a_gaia_epoch_photometry_table(
+    tmp_path: Path, suffix: str
+) -> None:
+    path = _dr3_flat(tmp_path, suffix)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        pooled = cup.LightCurve.from_file(path)
+    (message,) = _messages(record)  # the Gaia warning replaces the pooled-band one
+    assert "Gaia epoch photometry" in message
+    assert "read_gaia_epoch_photometry" in message
+    assert "BJD(TCB) - 2455197.5" in message and "quality flags" in message
+    assert "pooled into one curve" in message
+    assert record[0].filename == __file__  # attributed to the caller
+    with pytest.warns(UserWarning, match="read_gaia_epoch_photometry") as split:
+        mb = cup.MultiBandLightCurve.from_file(path)
+    assert not any("pooled" in m for m in _messages(split.list))
+    assert mb.band_names == ("G", "BP", "RP")
+    # The light curves are what they were: only the warning is new.
+    explicit = cup.ColumnMap(time="time", value="flux", error="flux_error")
+    with warnings.catch_warnings(record=True) as quiet:
+        warnings.simplefilter("always")
+        same = cup.LightCurve.from_file(path, columns=explicit)
+    assert not any("Gaia" in m for m in _messages(quiet))
+    assert np.array_equal(same.time, pooled.time)
+    assert np.array_equal(same.value, pooled.value)
+    assert np.array_equal(same.error, pooled.error)
+
+
+def test_gaia_warning_on_tables_and_batches(tmp_path: Path) -> None:
+    import gaia_fixtures as gf
+
+    table = gf.dr3_flat_table(gf.source_columns(7, n_visits=15))
+    for read in (
+        cup.LightCurve.from_dataframe,
+        cup.MultiBandLightCurve.from_dataframe,
+        cup.to_input,
+    ):
+        with pytest.warns(UserWarning, match="read_gaia_epoch_photometry"):
+            read(table)
+        with pytest.warns(UserWarning, match="read_gaia_epoch_photometry"):
+            read(table.to_pandas())
+    folder = tmp_path / "lcs"
+    folder.mkdir()
+    table.write(folder / "EPOCH_PHOTOMETRY-Gaia DR3 7.xml", format="votable")
+    with pytest.warns(UserWarning, match="read_gaia_epoch_photometry"):
+        summary = cup.batch_periodograms(folder, "GLS", workers=0, backend="cpu")
+    assert len(summary.rows) == 1
+
+
+def test_ordinary_tables_get_no_gaia_warning() -> None:
+    data = {"time": np.arange(10.0), "band": ["g", "r"] * 5, "mag": np.ones(10)}
+    with pytest.warns(UserWarning) as record:
+        cup.LightCurve.from_dataframe(data)
+    assert not any("Gaia" in m for m in _messages(record.list))
+    assert any("holds 2 labels" in m for m in _messages(record.list))
+
+
+def test_gaia_astrometry_columns_warn_when_a_generic_read_resolves() -> None:
+    names = (
+        "centroid_pos_al", "centroid_pos_error_al", "scan_pos_angle",
+        "parallax_factor_al", "obs_time_tcb", "time", "mag",
+    )
+    data = {name: np.arange(5.0) + 1.0 for name in names}
+    with pytest.warns(UserWarning, match="read_gaia_epoch_astrometry"):
+        cup.LightCurve.from_dataframe(data)
+
+
+def test_an_epoch_astrometry_file_points_to_its_reader(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    import astrometry_fixtures as af
+    from cuperiod.cli.app import app
+
+    table, _ = af.dr4_epoch_astrometry(n_visits=6)
+    path = tmp_path / "EPOCH_ASTROMETRY-Gaia DR4 1.xml"
+    path.write_bytes(af.votable_bytes(table))
+    for read in (cup.LightCurve.from_file, cup.MultiBandLightCurve.from_file):
+        with pytest.raises(ColumnResolutionError) as caught:
+            read(path)
+        message = str(caught.value)
+        assert "Gaia epoch astrometry" in message
+        assert "read_gaia_epoch_astrometry" in message
+        assert "astrometric_periodogram" in message
+        assert "read_gaia_epoch_photometry" not in message
+    result = CliRunner().invoke(app, ["run", str(path), "--backend", "cpu"])
+    assert result.exit_code == 2
+    assert "read_gaia_epoch_astrometry" in " ".join(result.output.split())
+
+
+def test_from_wide_points_gaia_users_to_the_reader() -> None:
+    doc = cup.MultiBandLightCurve.from_wide.__doc__ or ""
+    assert "read_gaia_epoch_photometry" in doc

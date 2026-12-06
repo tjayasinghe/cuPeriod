@@ -249,11 +249,28 @@ def _default_grid(
     work: LightCurve | MultiBandLightCurve,
     settings: BaseSettings,
 ) -> GridSpec:
+    """The method's automatic grid for ``work``, built as the periodogram API does.
+
+    The settings go through :func:`cuperiod.api.grid_settings`, so a survey
+    reader's ceiling in ``work.meta`` (``"default_maximum_frequency"``, 25 c/d
+    for Gaia) replaces the method's own rule of thumb here too. Without it the
+    seeding run and the sliding map's shared axis stopped at GLS's
+    ``nyquist_factor * N / (2 * baseline)``, about 0.05-0.15 c/d on a real Gaia
+    G-band light curve, and the search centred on an alias of any period
+    shorter than about 7-20 d. Settings that fix ``maximum_frequency`` or
+    ``nyquist_factor`` still win, and a light curve without the key gets
+    exactly the method's own grid. The ceiling is read from ``work`` itself,
+    not from the multi-band stack below: that is a meta-less synthetic curve
+    that only supplies the pooled sampling.
+    """
+    from cuperiod.api import grid_settings
+
+    built_with = grid_settings(work, settings)
     if isinstance(work, MultiBandLightCurve):
         time, value, error, _ = work.stacked()
         synthetic = LightCurve.from_arrays(time, value, error)
-        return m.default_grid(synthetic, settings)
-    return m.default_grid(work, settings)
+        return m.default_grid(synthetic, built_with)
+    return m.default_grid(work, built_with)
 
 
 def _row_power(
@@ -406,7 +423,10 @@ def pdot_search(
     period : float, optional
         Center of the frequency window (days; positive and finite). ``None``
         runs the method once on its default grid first and centers on the best
-        peak.
+        peak. That grid is the one :func:`cuperiod.periodogram` builds, so it
+        stops at a survey reader's ``meta["default_maximum_frequency"]`` (25
+        c/d for Gaia) unless ``method_settings`` set ``maximum_frequency`` or
+        ``nyquist_factor``.
     method : str, default "GLS"
         Wrapped periodogram method. BLS and TLS are not supported (their grids
         carry box/transit structure a plain window cannot represent); use

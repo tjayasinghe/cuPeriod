@@ -707,7 +707,9 @@ is safe to open:
 - every object is validated by a strict model (unknown fields refused, no type
   coercion), and every cross reference — component ids, ties, partitions, roles, the
   point mask — is checked against the data before the session exists;
-- a data reference must stay inside the project's folder;
+- a data reference must stay inside the project's folder, and a referenced VOTable
+  must hold its data inline: one that points at its data by URL or file path
+  (`<STREAM href=...>`) is refused, never fetched;
 - the source file an embedded project names in its data's metadata (`data.meta.source`)
   is kept only as a record, under `meta["recorded_source"]`: a later `save` or
   `export_script` never re-reads it. Only a source set in this process (by

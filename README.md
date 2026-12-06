@@ -74,13 +74,14 @@ independent implementations.
   object in a dask partition, with verified column presets for ZTF and Rubin DP1.
 - **Gaia DR4, straight from the archive.** `read_gaia_epoch_photometry` reads DataLink
   files (single- or multi-source, zipped, DR4 or DR3) into G/BP/RP light curves in
-  BJD_TDB, applies ESA's error renormalisation, and searches them over a range Gaia's
+  BJD_TDB, applies ESA's error renormalisation (from tables you download once with
+  `download_gaia_error_renormalisation()`), and searches them over a range Gaia's
   sampling supports. Alias reports name the aliases of Gaia's scanning law.
 - **Orbits in Gaia DR4 epoch astrometry.** `astrometric_periodogram` searches
   along-scan astrometry for an orbiting photocentre on the CPU or GPU (NUFFT), and
   `fit_astrometry` measures the orbit. `read_gaia_epoch_astrometry` reads DR4 epoch
   astrometry, reproducing DR4's published parallaxes and proper motions to within
-  0.16 sigma on ESA's pre-release sample.
+  0.014 sigma for the nine single stars of ESA's pre-release sample.
 - **Alias-checked periods.** `alias_diagnostics` measures the sampling's spectral window,
   predicts the alias family it implies, scores each competitor against the peak you got,
   and says plainly when the period is ambiguous.
@@ -249,6 +250,8 @@ than aborting the run. See the
 ### Gaia epoch photometry
 
 ```python
+cup.download_gaia_error_renormalisation()          # once: ESA's DR4 error tables
+
 lc = cup.read_gaia_epoch_photometry("EPOCH_PHOTOMETRY-Gaia DR4 4111834567779557376.xml")
 pg = cup.periodogram(lc, "GLS")                    # G/BP/RP jointly, up to 25 c/d
 print(cup.alias_diagnostics(pg, lc).summary())     # gaia-spin / gaia-scan aliases
@@ -258,7 +261,11 @@ summary = cup.batch_periodograms(                  # a whole DataLink download,
 )                                                  # keyed by source_id
 ```
 
-See the [Gaia guide](https://cuperiod.readthedocs.io/en/latest/guide/gaia.html).
+ESA's error-renormalisation tables are not part of cuPeriod (see [License](#license)):
+`download_gaia_error_renormalisation()` saves them in cuPeriod's cache folder, or point
+`CUPERIOD_GAIA_RENORMALISATION` at a copy. Without them DR4 errors are read as
+published, with a warning. See the
+[Gaia guide](https://cuperiod.readthedocs.io/en/latest/guide/gaia.html).
 
 ### Backends
 
@@ -411,15 +418,20 @@ button and `cffconvert` both hand it back.
 ```
 
 The Note describes the v1.1 release (the seven methods of its title); multi-band, SuperSmoother
-and pre-whitening arrived in v1.2, and the period-change tools and interactive pre-whitening
-sessions in v1.3. Cite the version you ran alongside it if that matters for
-reproducibility — `cuperiod.__version__` reports it.
+and pre-whitening arrived in v1.2, the period-change tools and interactive pre-whitening
+sessions in v1.3, and the Gaia readers and the astrometric periodogram in v1.4. Cite the
+version you ran alongside it if that matters for reproducibility — `cuperiod.__version__`
+reports it.
 
 ## License
 
-GPL-3.0-or-later.
+GPL-3.0-or-later. cuPeriod contains no ESA data.
 
-cuPeriod also ships ESA's Gaia DR4 coefficients for photometric error renormalisation
-(`src/cuperiod/surveys/data/`, unmodified). They are ESA data under the
-[Gaia data licence](https://www.cosmos.esa.int/web/gaia-users/license), credited to
-ESA/Gaia/DPAC/CU5, not GPL-licensed; see `NOTICE.md` in that folder.
+The Gaia reader can apply ESA's Gaia DR4 coefficients for photometric error
+renormalisation, but they are not distributed with cuPeriod: they are ESA data under the
+[Gaia data licence](https://www.cosmos.esa.int/web/gaia-users/license),
+[CC BY-NC 3.0 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/), which does not
+allow commercial use. `cuperiod.download_gaia_error_renormalisation()` downloads them
+from ESA at your request, for your use under ESA's terms. If your results use them,
+credit ESA/Gaia/DPAC/CU5 and cite *Gaia Data Release 4: Photometric calibrations and
+catalogue* (D. W. Evans et al.).

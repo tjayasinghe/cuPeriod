@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -233,3 +235,197 @@ def test_series_container() -> None:
         AlongScanSeries(t, t, t, t, t, reference_epoch=float("nan"))
     radians = AlongScanSeries.from_arrays(t, t, t + 1, [0.5] * 5, t, degrees=False)
     assert np.allclose(radians.scan_angle, 0.5)
+
+
+@pytest.mark.parametrize("name", ["ra_offset", "parallax", "pmdec", "A", "G"])
+def test_nuisance_names_cannot_shadow_fitted_parameters(name: str) -> None:
+    # A nuisance term named like a fitted parameter replaced it in the fit's
+    # name-keyed results: ``parameters["parallax"]`` returned the nuisance
+    # coefficient, and a nuisance "A" was lost behind the orbit's A.
+    series, _ = af.simulate(seed=2)
+    column = np.ones(series.n)
+    with pytest.raises(ValueError, match="taken by a fitted parameter"):
+        AlongScanSeries(
+            series.time, series.abscissa, series.error, series.scan_angle,
+            series.parallax_factor, nuisance={name: column},
+        )
+    with pytest.raises(ValueError, match="taken by a fitted parameter"):
+        AlongScanSeries.from_arrays(
+            series.time, series.abscissa, series.error, series.scan_angle,
+            series.parallax_factor, degrees=False, nuisance={name: column},
+        )
+
+
+def test_nuisance_names_must_stay_distinct_as_strings() -> None:
+    t = np.arange(12.0)
+    with pytest.raises(ValueError, match="two nuisance columns are named '1'"):
+        AlongScanSeries(t, t, t + 1, t, t, nuisance={1: t, "1": t})
+    # Other names, including case variants of the reserved ones, are fine.
+    kept = AlongScanSeries(t, t, t + 1, t, t, nuisance={"a": t, "Parallax": t})
+    assert list(kept.nuisance) == ["a", "Parallax"]
+
+
+@pytest.mark.parametrize("epoch", [float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("frequency", [None, 1.0 / 300.0])
+def test_fit_rejects_a_non_finite_reference_epoch(
+    single, epoch: float, frequency: float | None
+) -> None:
+    # It used to fail inside lstsq ("SVD did not converge").
+    series, _ = single
+    with pytest.raises(ValueError, match="reference_epoch must be finite"):
+        cup.fit_astrometry(series, frequency, reference_epoch=epoch)
+
+
+def test_cpu_requests_never_probe_for_a_gpu(binary, monkeypatch) -> None:
+    # Probing imports cupy and starts the CUDA runtime (about 0.3 s per process,
+    # plus a context on a possibly shared GPU), which a CPU request must not pay.
+    import cuperiod.astrometry.periodogram as module
+
+    def boom() -> bool:
+        raise AssertionError("a CPU request must not probe for a CUDA device")
+
+    monkeypatch.setattr(module, "cuda_available", boom)
+    series, _ = binary
+    grid = default_astrometric_grid(series, maximum_frequency=0.02)
+    for backend, resolved in (
+        ("numpy", "numpy"), ("direct", "numpy"), ("finufft", "finufft"),
+        ("cpu", "finufft"),
+    ):
+        pg = cup.astrometric_periodogram(series, grid=grid, backend=backend)
+        assert pg.backend == resolved
+    periods = GridSpec(kind="period", values=np.linspace(100.0, 180.0, 50))
+    assert cup.astrometric_periodogram(series, grid=periods).backend == "numpy"
+    # "auto" on a uniform grid looks for cufinufft before it looks for a device.
+    monkeypatch.setattr(module, "has_module", lambda name: name == "finufft")
+    assert cup.astrometric_periodogram(series, grid=grid).backend == "finufft"
+
+
+# --- priors on nuisance coefficients ------------------------------------------------
+
+
+def _with_prior(series: AlongScanSeries, sigma: float) -> AlongScanSeries:
+    return dataclasses.replace(series, nuisance_prior={"colour": sigma})
+
+
+def test_a_nuisance_prior_is_one_pseudo_observation(binary) -> None:
+    series, _ = binary
+    held = _with_prior(series, 0.004)
+    for frequency in (None, 1.0 / 137.0):
+        fit = cup.fit_astrometry(held, frequency)
+        # The same solution from the augmented system, solved directly.
+        base, names = held.base_design(held.resolved_reference_epoch())
+        if frequency is not None:
+            phase = 2.0 * np.pi * frequency * (held.time - held.reference_epoch)
+            s, c = np.sin(held.scan_angle), np.cos(held.scan_angle)
+            orbit = [c * np.cos(phase), s * np.cos(phase), c * np.sin(phase),
+                     s * np.sin(phase)]
+            base = np.column_stack([base, *orbit])
+        row = np.zeros(base.shape[1])
+        row[names.index("colour")] = 1.0 / 0.004
+        design = np.vstack([base / held.error[:, None], row])
+        target = np.append(held.abscissa / held.error, 0.0)
+        coef, *_ = np.linalg.lstsq(design, target, rcond=None)
+        assert np.allclose(fit.values, coef, rtol=1e-9, atol=1e-12)
+        assert np.allclose(
+            fit.covariance, np.linalg.inv(design.T @ design), rtol=1e-7, atol=1e-15
+        )
+        assert fit.chi2 == pytest.approx(float(np.sum((target - design @ coef) ** 2)))
+        assert fit.n_prior == 1 and fit.n_obs == held.n
+        assert fit.dof == held.n + 1 - len(fit.names)
+        assert fit.residuals.shape == (held.n,)
+    # The prior pulls the colour coefficient (truth 0.02) towards 0...
+    orbit_frequency = 1.0 / 137.0
+    free = cup.fit_astrometry(series, orbit_frequency)
+    pulled = cup.fit_astrometry(held, orbit_frequency).parameters["colour"]
+    assert free.parameters["colour"] == pytest.approx(
+        0.02, abs=3 * free.errors["colour"]
+    )
+    assert 0.0 < pulled < free.parameters["colour"]
+    # ...not at all when broad, and all the way when narrow: the fit then matches a
+    # series without the colour column.
+    broad = cup.fit_astrometry(_with_prior(series, 1e6))
+    assert np.allclose(broad.values, cup.fit_astrometry(series).values, rtol=1e-9)
+    narrow = cup.fit_astrometry(_with_prior(series, 1e-9))
+    bare = cup.fit_astrometry(dataclasses.replace(series, nuisance={}))
+    assert abs(narrow.parameters["colour"]) < 1e-6
+    for name in bare.names:
+        assert narrow.parameters[name] == pytest.approx(
+            bare.parameters[name], abs=1e-6 * bare.errors[name]
+        )
+
+
+def test_the_periodogram_takes_the_prior_into_its_single_star_model(binary) -> None:
+    series, _ = binary
+    held = _with_prior(series, 0.004)
+    # Ordinary frequencies (Schur sums) and below a cycle over the baseline
+    # (orthogonalised), against full fits with the prior's row.
+    cycles = np.array([1e-3, 0.1, 0.5, 1.0, 3.0, 40.0, 300.0])
+    frequency = cycles / held.baseline
+    reference = af.brute_delta_chi2(held, frequency)
+    explicit = GridSpec(kind="frequency", values=frequency)
+    pg = cup.astrometric_periodogram(
+        held, grid=explicit, backend="numpy", normalization="chi2"
+    )
+    assert np.allclose(pg.extras["delta_chi2"], reference, rtol=1e-8, atol=1e-8)
+    # The prior changes the single-star chi-square, and so the statistic.
+    free = af.brute_delta_chi2(series, frequency)
+    assert not np.allclose(free, reference, rtol=1e-6)
+    # The NUFFT path agrees with the direct sums.
+    grid = default_astrometric_grid(held, maximum_frequency=0.1)
+    direct = cup.astrometric_periodogram(held, grid=grid, backend="numpy")
+    fast = cup.astrometric_periodogram(held, grid=grid, backend="finufft")
+    scale = direct.extras["delta_chi2"].max()
+    assert np.max(
+        np.abs(fast.extras["delta_chi2"] - direct.extras["delta_chi2"])
+    ) < 1e-6 * scale
+    # The F statistic counts the prior as an observation.
+    f = cup.astrometric_periodogram(held, grid=explicit, normalization="f")
+    chi2_0 = pg.meta["chi2_base"]
+    dof = held.n + 1 - (5 + 1 + 4)
+    expected = (reference / 4.0) / ((chi2_0 - reference) / dof)
+    assert np.allclose(f.power, expected, rtol=1e-7)
+
+
+def test_nuisance_priors_are_checked_and_kept() -> None:
+    t = np.arange(12.0)
+    kwargs = {"nuisance": {"colour": t}}
+    series = AlongScanSeries(t, t, t + 1, t, t, nuisance_prior={"colour": 2}, **kwargs)
+    assert series.nuisance_prior == {"colour": 2.0}
+    assert np.array_equal(series.prior_rows(), [[0, 0, 0, 0, 0, 0.5]])
+    assert AlongScanSeries(t, t, t + 1, t, t, **kwargs).prior_rows().shape == (0, 6)
+    with pytest.raises(ValueError, match="'speed', which is not a nuisance column"):
+        AlongScanSeries(t, t, t + 1, t, t, nuisance_prior={"speed": 1.0}, **kwargs)
+    for bad in (0.0, -1.0, float("nan"), float("inf"), True, "1", None):
+        with pytest.raises(ValueError, match="positive standard deviation"):
+            AlongScanSeries(t, t, t + 1, t, t, nuisance_prior={"colour": bad}, **kwargs)
+    built = AlongScanSeries.from_arrays(
+        t, t, t + 1, t, t, nuisance=kwargs["nuisance"], nuisance_prior={"colour": 3}
+    )
+    assert built.nuisance_prior == {"colour": 3.0}
+    gappy = dataclasses.replace(
+        built, abscissa=np.where(t == 3.0, np.nan, t)
+    ).finite()
+    assert gappy.n == 11 and gappy.nuisance_prior == {"colour": 3.0}
+
+
+def test_fit_astrometry_guards() -> None:
+    series, _ = af.simulate(seed=1)
+    five = AlongScanSeries(
+        series.time[:5], series.abscissa[:5], series.error[:5],
+        series.scan_angle[:5], series.parallax_factor[:5],
+    )
+    with pytest.raises(InsufficientDataError, match="5 measurements cannot constrain"):
+        cup.fit_astrometry(five)
+    nine = AlongScanSeries(
+        series.time[:9], series.abscissa[:9], series.error[:9],
+        series.scan_angle[:9], series.parallax_factor[:9],
+    )
+    assert cup.fit_astrometry(nine).n_obs == 9
+    with pytest.raises(InsufficientDataError, match="cannot constrain 9 parameters"):
+        cup.fit_astrometry(nine, 1.0 / 300.0)
+    one_angle = AlongScanSeries(
+        series.time, series.abscissa, series.error,
+        np.full(series.n, 0.3), series.parallax_factor,
+    )
+    with pytest.raises(InsufficientDataError, match="degenerate"):
+        cup.fit_astrometry(one_angle)

@@ -464,6 +464,10 @@ def sliding_periodogram(
         ``1/(10*window)``. Much cheaper, and the right choice when you already
         know roughly where the signal is. Must be positive, finite and no
         longer than the window (a window has to hold at least one cycle).
+        The default range is that of :func:`cuperiod.periodogram` on the whole
+        light curve, so it stops at a survey reader's
+        ``meta["default_maximum_frequency"]`` (25 c/d for Gaia) unless
+        ``method_settings`` set ``maximum_frequency`` or ``nyquist_factor``.
     grid : GridSpec, optional
         Explicit shared frequency grid, overriding both constructions. A uniform
         frequency grid keeps the fast NUFFT path for GLS. The map's axis is the

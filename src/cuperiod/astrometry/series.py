@@ -10,9 +10,10 @@ of each one.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 
@@ -21,6 +22,19 @@ from cuperiod.core._typing import FloatArray
 
 #: Days per Julian year: the unit of the proper motions (mas/yr).
 DAYS_PER_YEAR = 365.25
+
+#: Names of the single-star parameters, in the order of the columns of
+#: :meth:`AlongScanSeries.base_design`.
+_BASE_PARAMETERS: Final = ("ra_offset", "dec_offset", "parallax", "pmra", "pmdec")
+
+#: Names of the four orbit constants, in the order of the orbit columns
+#: ``cos(phi)cos(theta)``, ``cos(phi)sin(theta)``, ``sin(phi)cos(theta)``,
+#: ``sin(phi)sin(theta)``.
+ORBIT_PARAMETERS: Final = ("A", "B", "F", "G")
+
+#: Names a nuisance column cannot take: the fit reports every coefficient by name,
+#: so a nuisance term called ``parallax`` would silently replace the parallax.
+_RESERVED_NAMES: Final = frozenset(_BASE_PARAMETERS + ORBIT_PARAMETERS)
 
 
 def _vector(values: object, name: str) -> FloatArray:
@@ -59,14 +73,30 @@ class AlongScanSeries:
     parallax_factor : numpy.ndarray
         Along-scan parallax factor ``dw/d(parallax)``.
     nuisance : Mapping[str, numpy.ndarray], optional
-        Further linear terms fitted together with the astrometric parameters, each
-        an array of ``dw/dp`` per measurement -- e.g. Gaia's ``colour_factor_al``,
-        whose coefficient is the correction to the source's effective wavenumber.
+        Further linear terms fitted together with the astrometric parameters. Each
+        column holds, per measurement, the derivative ``dw/dp`` of the abscissa
+        with respect to the term's coefficient ``p``: the model adds
+        ``p * column``, and the fit reports ``p`` under the column's name. For
+        example, the ``"colour"`` term of :func:`cuperiod.read_gaia_epoch_astrometry`
+        is signed so that its coefficient is the correction *added* to
+        ``nu_eff_used_in_astrometry`` (the source's pseudocolour is their sum,
+        um^-1). Names must be distinct and differ from the fitted parameters
+        ``ra_offset``, ``dec_offset``, ``parallax``, ``pmra``, ``pmdec``, ``A``,
+        ``B``, ``F`` and ``G``.
     reference_epoch : float, optional
         Time (same scale as ``time``) to which positions are referred and from
         which proper motions are counted. ``None`` uses the mean time.
     meta : Mapping, optional
         Free-form metadata (source id, survey, reference position, ...).
+    nuisance_prior : Mapping[str, float], optional
+        Gaussian priors on nuisance coefficients, centred on 0: name -> standard
+        deviation, in the coefficient's units. Each enters every fit of the series
+        (:func:`~cuperiod.fit_astrometry` and the single-star model of
+        :func:`~cuperiod.astrometric_periodogram`) as one pseudo-observation
+        ``0 = p +- sigma``, so a coefficient the measurements constrain poorly stays
+        near 0. :func:`cuperiod.read_gaia_epoch_astrometry` gives its ``"colour"``
+        term the prior AGIS used, 0.085 um^-1. Each name must be a nuisance column,
+        and each standard deviation a positive number.
     """
 
     time: FloatArray
@@ -77,6 +107,7 @@ class AlongScanSeries:
     nuisance: Mapping[str, FloatArray] = field(default_factory=dict)
     reference_epoch: float | None = None
     meta: Mapping[str, Any] = field(default_factory=dict)
+    nuisance_prior: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         time = _vector(self.time, "time")
@@ -99,7 +130,38 @@ class AlongScanSeries:
                     f"nuisance column {name!r} and time length mismatch: "
                     f"{column.size} != {time.size}"
                 )
-            nuisance[str(name)] = column
+            key = str(name)
+            if key in _RESERVED_NAMES:
+                raise ValueError(
+                    f"nuisance column name {key!r} is taken by a fitted parameter; "
+                    "rename the column (reserved: "
+                    f"{', '.join(_BASE_PARAMETERS + ORBIT_PARAMETERS)})"
+                )
+            if key in nuisance:
+                raise ValueError(
+                    f"two nuisance columns are named {key!r}; their coefficients "
+                    "would share one name"
+                )
+            nuisance[key] = column
+        prior: dict[str, float] = {}
+        for name, sigma in dict(self.nuisance_prior).items():
+            key = str(name)
+            if key not in nuisance:
+                columns = ", ".join(repr(k) for k in nuisance) or "none"
+                raise ValueError(
+                    f"nuisance_prior names {key!r}, which is not a nuisance column "
+                    f"(the nuisance columns: {columns})"
+                )
+            value = float("nan")
+            if not isinstance(sigma, (bool, np.bool_, str, bytes)):
+                with contextlib.suppress(TypeError, ValueError, OverflowError):
+                    value = float(sigma)
+            if not (np.isfinite(value) and value > 0.0):
+                raise ValueError(
+                    f"the prior on {key!r} must be a positive standard deviation, "
+                    f"got {sigma!r}"
+                )
+            prior[key] = value
         reference = self.reference_epoch
         if reference is not None:
             reference = float(reference)
@@ -109,6 +171,7 @@ class AlongScanSeries:
         for name, values in arrays.items():
             object.__setattr__(self, name, values)
         object.__setattr__(self, "nuisance", nuisance)
+        object.__setattr__(self, "nuisance_prior", prior)
         object.__setattr__(self, "reference_epoch", reference)
         object.__setattr__(self, "meta", dict(self.meta))
 
@@ -125,6 +188,7 @@ class AlongScanSeries:
         nuisance: Mapping[str, object] | None = None,
         reference_epoch: float | None = None,
         meta: Mapping[str, Any] | None = None,
+        nuisance_prior: Mapping[str, float] | None = None,
     ) -> AlongScanSeries:
         """Build from array-likes; ``scan_angle`` in degrees unless ``degrees=False``.
 
@@ -140,6 +204,7 @@ class AlongScanSeries:
             nuisance={k: _vector(v, k) for k, v in dict(nuisance or {}).items()},
             reference_epoch=reference_epoch,
             meta=dict(meta or {}),
+            nuisance_prior=dict(nuisance_prior or {}),
         )
 
     @property
@@ -181,6 +246,7 @@ class AlongScanSeries:
             nuisance={k: v[mask] for k, v in self.nuisance.items()},
             reference_epoch=self.reference_epoch,
             meta=self.meta,
+            nuisance_prior=self.nuisance_prior,
         )
 
     def resolved_reference_epoch(self) -> float:
@@ -204,11 +270,25 @@ class AlongScanSeries:
         s, c = np.sin(self.scan_angle), np.cos(self.scan_angle)
         tau = (self.time - reference_epoch) / DAYS_PER_YEAR
         columns = [s, c, self.parallax_factor, tau * s, tau * c]
-        names = ["ra_offset", "dec_offset", "parallax", "pmra", "pmdec"]
+        names = list(_BASE_PARAMETERS)
         for name, values in self.nuisance.items():
             columns.append(values)
             names.append(name)
         return np.stack(columns, axis=1), names
 
+    def prior_rows(self) -> FloatArray:
+        """The whitened pseudo-observations of :attr:`nuisance_prior`.
 
-__all__ = ["DAYS_PER_YEAR", "AlongScanSeries"]
+        One row per prior, with as many columns as :meth:`base_design`: ``1/sigma``
+        in the column of its coefficient and 0 elsewhere. The target of every row is
+        0, so appended to the whitened design a row adds ``(p / sigma)**2`` to the
+        chi-square. ``(0, 5 + n_nuisance)`` without priors.
+        """
+        names = [*_BASE_PARAMETERS, *self.nuisance]
+        rows = np.zeros((len(self.nuisance_prior), len(names)))
+        for i, (name, sigma) in enumerate(self.nuisance_prior.items()):
+            rows[i, names.index(name)] = 1.0 / sigma
+        return rows
+
+
+__all__ = ["DAYS_PER_YEAR", "ORBIT_PARAMETERS", "AlongScanSeries"]

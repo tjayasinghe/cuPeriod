@@ -11,7 +11,9 @@ Opening a file never executes anything from it. It is read as JSON only (no pick
 no ``eval``), its size is checked before reading, ``NaN``/``Infinity`` tokens are
 refused, every object is validated by a strict pydantic model with
 ``extra="forbid"``, every cross reference by :func:`validate_state`, and a data
-reference must stay inside the project's directory. A frequency grid may name at most
+reference must stay inside the project's directory (a VOTable it names must hold its
+data inline: one that points at a URL or another file is refused, never followed, by
+:func:`cuperiod.core.votable.read_votable`). A frequency grid may name at most
 :data:`MAX_GRID_POINTS` frequencies, and a project recorded on the direct ``numpy``
 backend whose spectrum would cost more than :data:`DIRECT_WORK_LIMIT` opens on the
 NUFFT CPU backend, so a small file cannot keep :func:`load` busy for hours. A source
@@ -27,12 +29,14 @@ import csv
 import io
 import itertools
 import json
+import lzma
 import math
 import os
 import platform
 import re
 import tempfile
 import warnings
+import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -151,6 +155,15 @@ _UNTRUSTED: tuple[type[BaseException], ...] = (
     RecursionError,
     MemoryError,
     OSError,
+    # A referenced data file whose compressed content is damaged: astropy's FITS and
+    # ASCII readers let the decompressor's own error through (zlib.error for a
+    # corrupt deflate stream, EOFError for one cut short, lzma.LZMAError).
+    zlib.error,
+    EOFError,
+    lzma.LZMAError,
+    # A data file's reader may refuse a feature of the file this way (astropy's
+    # VOTable reader does, for a serialization it cannot read).
+    NotImplementedError,
     CuPeriodError,  # SessionError, InsufficientDataError, BackendUnavailableError
 )
 

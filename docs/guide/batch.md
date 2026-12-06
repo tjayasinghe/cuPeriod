@@ -50,9 +50,13 @@ single-curve API; `ColumnMap(band=...)` makes each group a
 
 - A directory is scanned for every format {meth}`LightCurve.from_file
   <cuperiod.LightCurve.from_file>` reads — `.csv`, `.ecsv`, `.fits`/`.fit`/`.fts`/`.fz`,
-  `.parquet`/`.pq`, `.tsv`/`.tab`, `.dat`, `.txt` — with the text and FITS formats also
-  taken compressed (`star.csv.gz`, `star.fits.bz2`, `.xz`); other files are ignored. A
-  glob takes whatever it matches.
+  `.parquet`/`.pq`, `.tsv`/`.tab`, `.dat`, `.txt`, and VOTables (`.vot`, `.votable`,
+  `.xml`) — with the text, FITS and VOTable formats also taken compressed
+  (`star.csv.gz`, `star.fits.bz2`, `.xz`). Since `.xml` also names other XML files
+  (download manifests, configuration), an `.xml` file is taken only when its root
+  element is `VOTABLE`; one too damaged to tell is skipped. Other files are ignored. A
+  file the scan takes that is not a light curve is a failure (in `summary.errors`), like
+  any file that fails to load. A glob takes whatever it matches, unsniffed.
 - An existing path is always taken literally (even one containing `[`), and a glob that
   matches nothing raises `FileNotFoundError` instead of succeeding with no work.
 - Keys are file stems; stems that collide (`a.csv` beside `a.parquet`, or the same name
