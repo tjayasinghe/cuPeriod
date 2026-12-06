@@ -39,6 +39,32 @@ All notable changes to cuPeriod are documented here. The format is based on
   lobe. The labels come from the window measured on 456 Gaia DR3 sources.
   `AliasReport.sampling` records the choice.
 
+#### Astrometric orbits (Gaia DR4 epoch astrometry)
+
+- **Astrometric periodogram** (`cuperiod.astrometric_periodogram`, package
+  `cuperiod.astrometry`). At each trial frequency it fits the single-star along-scan
+  model plus a circular photocentre orbit (four linear Thiele-Innes constants) and
+  reports the drop in chi-square (`normalization="standard"`, `"chi2"` or `"f"`).
+  The frequency-dependent normal equations are weighted trigonometric sums, evaluated
+  by the GLS NUFFT engine (finufft on the CPU, cufinufft on the GPU) or exactly
+  (`backend="numpy"`, any grid), with a 4x4 Schur complement per frequency. The direct
+  sums match a full least-squares fit at every frequency to 1e-13; the NUFFTs match
+  them to 1e-8.
+- **`fit_astrometry`**: the weighted least-squares solution at one frequency (or the
+  single star), with photocentre semi-major axis, inclination and significance
+  `a0/sigma(a0)` from the orbit constants (`AstrometricFit`).
+- **`AlongScanSeries`**: the one-dimensional astrometry of one source (time,
+  abscissa, error, scan angle, parallax factor, nuisance terms, reference epoch).
+- **Gaia DR4 epoch-astrometry reader** (`cuperiod.read_gaia_epoch_astrometry`,
+  `iter_gaia_epoch_astrometry`). It reads DataLink `EPOCH_ASTROMETRY` files with
+  per-CCD arrays: barycentric times from the nanosecond TCB counts, AGIS's CCD
+  selection, the colour term, J2017.5 reference epoch, per-CCD or per-transit points.
+  It leaves out the source excess noise by default, since for a binary that noise is
+  the orbit. On ESA's June 2026 pre-release sample it reproduces DR4's published
+  parallaxes and proper motions to within 0.16 sigma, and the periodogram finds the
+  84-day and 581-day binaries (and Gaia BH3's long orbit) at power 0.59-0.95 against
+  at most 0.04 for the single stars.
+
 #### Inputs
 
 - `MultiBandLightCurve.from_wide` builds a multi-band light curve from a table that keeps

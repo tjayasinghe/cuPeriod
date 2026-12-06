@@ -8,6 +8,7 @@ measurements, their times are on a survey-specific scale. Each module here reads
 such product into ordinary cuPeriod light curves.
 
 * :mod:`cuperiod.surveys.gaia` -- Gaia DR4 and DR3 epoch photometry.
+* :mod:`cuperiod.surveys.gaia_astrometry` -- Gaia DR4 epoch astrometry.
 """
 
 from __future__ import annotations
@@ -19,11 +20,17 @@ from cuperiod.surveys.gaia import (
     iter_gaia_epoch_photometry,
     read_gaia_epoch_photometry,
 )
+from cuperiod.surveys.gaia_astrometry import (
+    iter_gaia_epoch_astrometry,
+    read_gaia_epoch_astrometry,
+)
 
 __all__ = [
     "GAIA_TIME_ZERO",
     "GaiaErrorRenormalisation",
     "gaia_time_to_bjd",
+    "iter_gaia_epoch_astrometry",
     "iter_gaia_epoch_photometry",
+    "read_gaia_epoch_astrometry",
     "read_gaia_epoch_photometry",
 ]

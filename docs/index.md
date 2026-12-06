@@ -151,6 +151,7 @@ guide/interactive-prewhitening
 guide/period-change
 guide/multiband
 guide/gaia
+guide/astrometry
 guide/interop
 guide/batch
 guide/cli

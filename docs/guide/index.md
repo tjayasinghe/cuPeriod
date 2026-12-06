@@ -57,6 +57,11 @@ Read Gaia DR4 (and DR3) epoch photometry straight from the archive's files, sear
 over a range that suits Gaia's sampling, and name the scanning law's aliases.
 :::
 
+:::{grid-item-card} {doc}`astrometry`
+Search Gaia DR4 epoch astrometry for orbiting photocentres: the along-scan periodogram
+(CPU or GPU) and the orbit fit, validated on ESA's DR4 pre-release sample.
+:::
+
 :::{grid-item-card} {doc}`interop`
 Run a search straight over nested-pandas / lsdb survey catalogs — row-wise, or
 partition-wise with one GPU engine per partition.

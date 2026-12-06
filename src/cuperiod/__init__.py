@@ -20,6 +20,12 @@ from importlib.metadata import version as _version
 # Importing the methods package registers the built-in methods (GLS, BLS, ...).
 from cuperiod import methods as methods
 from cuperiod.api import best_periods, periodogram, to_input
+from cuperiod.astrometry import (
+    AlongScanSeries,
+    AstrometricFit,
+    astrometric_periodogram,
+    fit_astrometry,
+)
 from cuperiod.batch import BatchSummary, batch_periodograms
 from cuperiod.core.columns import ColumnMap, Domain
 from cuperiod.core.config import (
@@ -144,6 +150,10 @@ from cuperiod.surveys.gaia import (
     iter_gaia_epoch_photometry,
     read_gaia_epoch_photometry,
 )
+from cuperiod.surveys.gaia_astrometry import (
+    iter_gaia_epoch_astrometry,
+    read_gaia_epoch_astrometry,
+)
 
 try:
     __version__ = _version("cuperiod")
@@ -154,7 +164,9 @@ __all__ = [
     "__version__",
     "AliasCandidate",
     "AliasReport",
+    "AlongScanSeries",
     "AmplitudeSpectrum",
+    "AstrometricFit",
     "BackendUnavailableError",
     "BatchSettings",
     "BatchSummary",
@@ -225,6 +237,7 @@ __all__ = [
     "WWZResult",
     "alias_diagnostics",
     "amplitude_spectrum",
+    "astrometric_periodogram",
     "available_laws",
     "available_models",
     "baluev_fap",
@@ -242,6 +255,7 @@ __all__ = [
     "echelle",
     "eddington_plakidis",
     "find_period_spacing",
+    "fit_astrometry",
     "fit_ephemeris",
     "fit_multisine",
     "fit_period_law",
@@ -255,6 +269,7 @@ __all__ = [
     "gpu_info",
     "identify_combinations",
     "iter_gaia_epoch_photometry",
+    "iter_gaia_epoch_astrometry",
     "list_methods",
     "log_period_grid",
     "method_names",
@@ -264,6 +279,7 @@ __all__ = [
     "periodogram",
     "phase_track",
     "prewhiten",
+    "read_gaia_epoch_astrometry",
     "read_gaia_epoch_photometry",
     "pseudo_nyquist_frequency",
     "regular_cadence_nyquist",

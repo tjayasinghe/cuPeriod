@@ -204,6 +204,26 @@ Survey products that need more than a column map (see {doc}`../guide/gaia`).
    surveys.gaia.gaia_time_to_bjd
 ```
 
+## Astrometry
+
+Orbit searches on one-dimensional (along-scan) astrometry (see
+{doc}`../guide/astrometry`).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   astrometric_periodogram
+   fit_astrometry
+   AlongScanSeries
+   AstrometricFit
+   read_gaia_epoch_astrometry
+   iter_gaia_epoch_astrometry
+   astrometry.default_astrometric_grid
+   astrometry.campbell_from_thiele_innes
+```
+
 ## Light curves & inputs
 
 Containers for the data, and the column/domain mapping that ingests heterogeneous tables.

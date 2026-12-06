@@ -191,6 +191,12 @@ Alias check: f = 1.7026331 c/d (P = 0.58732559 d), statistic 0.974947
 Pass `sampling="gaia"` for Gaia data you built yourself, or `sampling="ground"` to get
 the ground-based labels back.
 
+## Epoch astrometry
+
+DR4's along-scan astrometry has its own reader and period search:
+{func}`~cuperiod.read_gaia_epoch_astrometry` and
+{func}`~cuperiod.astrometric_periodogram` (see {doc}`astrometry`).
+
 ## Wide tables in general
 
 The reshape underneath is available for any table that keeps each band in its own

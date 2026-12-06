@@ -76,6 +76,11 @@ independent implementations.
   files (single- or multi-source, zipped, DR4 or DR3) into G/BP/RP light curves in
   BJD_TDB, applies ESA's error renormalisation, and searches them over a range Gaia's
   sampling supports. Alias reports name the aliases of Gaia's scanning law.
+- **Orbits in Gaia DR4 epoch astrometry.** `astrometric_periodogram` searches
+  along-scan astrometry for an orbiting photocentre on the CPU or GPU (NUFFT), and
+  `fit_astrometry` measures the orbit. `read_gaia_epoch_astrometry` reads DR4 epoch
+  astrometry, reproducing DR4's published parallaxes and proper motions to within
+  0.16 sigma on ESA's pre-release sample.
 - **Alias-checked periods.** `alias_diagnostics` measures the sampling's spectral window,
   predicts the alias family it implies, scores each competitor against the peak you got,
   and says plainly when the period is ambiguous.
