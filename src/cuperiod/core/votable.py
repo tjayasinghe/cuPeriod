@@ -10,9 +10,10 @@ readers -- goes through :func:`read_votable`, which
   cuPeriod reach out to a server or read files outside what was handed to it, so a
   VOTable whose data are not inline is rejected before astropy builds its tables. The
   check runs on the very element stream astropy's parser reads (the same decoding of
-  UTF-16, the same look through gzip/bzip2/xz content), so no spelling of the element
-  that astropy would follow can slip past it. (Entity expansion and external entities
-  are not a concern: astropy parses with expat, which refuses both.)
+  UTF-16, the same look through gzip/bzip2/xz content, the same expansion of internal
+  entities and DTD attribute defaults), so no spelling of the element that astropy
+  would follow can slip past it. (expat reads no external entity, and its
+  amplification limit stops an exponential entity expansion.)
 * **reports what the service said.** A TAP or DataLink error comes back as a VOTable
   with ``QUERY_STATUS="ERROR"`` and no table; its message is raised instead of a bare
   "no table". A result the service cut short (``QUERY_STATUS="OVERFLOW"``, on the
@@ -155,14 +156,10 @@ def _local(name: Any) -> str:
     return str(name).rpartition(":")[2]
 
 
-#: Serializations whose columns astropy can leave undecoded (it refuses a column
-#: selection for FITS, and reads PARQUET whole).
-_SELECTABLE: Final = frozenset({"TABLEDATA", "BINARY", "BINARY2"})
-
-
 class _Layout(NamedTuple):
     """What the pre-scan saw: each TABLE's FIELD names, and whether every TABLE's
-    data are in a serialization whose columns can be selected."""
+    data are in a serialization whose columns can be selected (TABLEDATA, BINARY,
+    BINARY2: astropy refuses a selection for FITS and reads PARQUET whole)."""
 
     fields: list[list[str]]
     selectable: bool
@@ -172,31 +169,46 @@ def _scan(data: bytes, name: str) -> _Layout:
     """Raise when a ``STREAM`` element names its data by ``href``; else the layout.
 
     The scan reads the same element stream astropy's parser reads, through the same
-    reader (which decodes the XML's declared encoding and looks through gzip, bzip2
-    and xz content by its magic bytes), so whatever astropy would fetch is seen here
-    first. Attribute names are compared without namespace prefix and tag names
-    without case, a superset of what astropy follows.
+    reader (which decodes the XML's declared encoding, looks through gzip, bzip2 and
+    xz content by its magic bytes, and expands internal entities), so whatever
+    astropy would fetch is seen here first. For that check attribute names are
+    compared without namespace prefix and tag names without case, a superset of what
+    astropy follows.
+
+    The FIELD names are recorded as astropy registers them, since a column selection
+    goes by position: a ``FIELD`` element (exactly that tag) directly inside its
+    TABLE and before the TABLE's DATA, named by its ``name`` or else its ``ID``. A
+    FIELD anywhere else (inside a GROUP, a PARAM, another FIELD) is no column.
     """
     from astropy.utils.xml import iterparser
 
     fields: list[list[str]] = []
     selectable = True
-    depth = 0  # of TABLE elements: a FIELD belongs to the innermost open one
+    open_tags: list[str] = []  # the open elements, innermost last
+    past_data = False  # whether the innermost TABLE's DATA has begun
     with iterparser.get_xml_iterator(io.BytesIO(data)) as events:
         for start, tag, attributes, _pos in events:
-            local = _local(tag).upper()
+            local = _local(tag)
             if not start:
-                if local == "TABLE":
-                    depth -= 1
+                if open_tags:
+                    open_tags.pop()
                 continue
+            if local == "xml" and not open_tags:
+                continue  # the XML declaration, which never closes
+            parent = open_tags[-1] if open_tags else None
+            open_tags.append(local)
+            upper = local.upper()
             if local == "TABLE":
-                depth += 1
                 fields.append([])
-            elif local == "FIELD" and depth > 0 and fields:
-                fields[-1].append(str(attributes.get("name", "")))
-            elif local in ("FITS", "PARQUET"):
+                past_data = False
+            elif local == "DATA" and parent == "TABLE":
+                past_data = True
+            elif local == "FIELD" and parent == "TABLE" and fields and not past_data:
+                named = attributes.get("name") or attributes.get("ID") or ""
+                fields[-1].append(str(named))
+            if upper in ("FITS", "PARQUET"):
                 selectable = False
-            elif local == "STREAM" and any(
+            elif upper == "STREAM" and any(
                 _local(key).lower() == "href" for key in attributes
             ):
                 raise VOTableError(
@@ -228,7 +240,12 @@ def _column_indices(layout: _Layout, columns: ColumnSelection) -> list[int] | No
     wanted = columns(names) if callable(columns) else columns
     if wanted is None:
         return None
-    lower = {str(column).lower() for column in wanted}
+    if isinstance(wanted, (str, bytes)):
+        wanted = [wanted]  # one name, not its characters
+    lower = {
+        (column.decode() if isinstance(column, bytes) else str(column)).lower()
+        for column in wanted
+    }
     keep = [i for i, field_name in enumerate(names) if field_name.lower() in lower]
     # Nothing to gain, or nothing asked for that is there: read the table whole.
     return keep if 0 < len(keep) < len(names) else None
@@ -265,6 +282,31 @@ def table_from_element(
         warnings.simplefilter("ignore")
         table = element.to_table(use_names_over_ids=True)
     return VOTableTable(table, {**dict(inherited or {}), **_params(element)})
+
+
+def _parse_selected(data: bytes, keep: list[int], layout: _Layout) -> Any:
+    """The VOTable parsed with only the FIELDs at ``keep`` decoded, or ``None``.
+
+    ``None`` when astropy's own list of the TABLE's FIELDs is not the one the scan
+    made (a layout the scan read differently), or when astropy fails on the
+    selection: the caller then reads the file whole, so a selection can never cost a
+    column or a table that a whole read would give.
+    """
+    from astropy.io.votable import parse
+
+    try:
+        votable = parse(io.BytesIO(data), verify="ignore", columns=keep)
+    except (MemoryError, RecursionError):
+        raise
+    except Exception:  # noqa: BLE001 - read whole instead, which reports the file
+        return None
+    tables = list(votable.iter_tables())
+    if len(tables) != 1:
+        return None
+    registered = [
+        str(f.name if f.name is not None else f.ID) for f in tables[0].all_fields
+    ]
+    return votable if registered == layout.fields[0] else None
 
 
 def read_votable(
@@ -326,10 +368,13 @@ def read_votable(
     statuses: list[tuple[str, str]] = []
     tables: list[VOTableTable] = []
     try:
-        keep = _column_indices(_scan(data, name), columns)
+        layout = _scan(data, name)
+        keep = _column_indices(layout, columns)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            votable = parse(io.BytesIO(data), verify="ignore", columns=keep)
+            votable = _parse_selected(data, keep, layout) if keep is not None else None
+            if votable is None:
+                votable = parse(io.BytesIO(data), verify="ignore")
             top = _params(votable)
             statuses.extend(_statuses(votable))
 

@@ -345,3 +345,22 @@ def test_magnitude_errors_without_a_flux_column_are_renormalised(
     )
     g = read_gaia_epoch_photometry(bare, bands="G")
     assert g.meta["errors_renormalised"] is False and g.error is None
+
+
+@pytest.fixture(scope="module")
+def environment_seen_by_a_module_fixture() -> tuple[str | None, str | None]:
+    return (
+        os.environ.get("CUPERIOD_GAIA_RENORMALISATION"),
+        os.environ.get("CUPERIOD_CACHE_DIR"),
+    )
+
+
+def test_the_test_session_ignores_the_developers_own_tables(
+    environment_seen_by_a_module_fixture: tuple[str | None, str | None],
+) -> None:
+    # conftest isolates the session at configure time, so fixtures of every scope
+    # read Gaia data as on a machine without ESA's tables.
+    tables, cache = environment_seen_by_a_module_fixture
+    assert tables is None
+    assert cache is not None and "cuperiod-tests-no-cache" in cache
+    assert not Path(cache).exists()

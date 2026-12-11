@@ -17,7 +17,7 @@ from typing import Final
 import numpy as np
 
 from cuperiod.astrometry.periodogram import ORBIT_PARAMETERS
-from cuperiod.astrometry.series import AlongScanSeries
+from cuperiod.astrometry.series import AlongScanSeries, _column_norms
 from cuperiod.core._typing import FloatArray
 from cuperiod.core.errors import InsufficientDataError
 
@@ -222,8 +222,7 @@ def fit_astrometry(
     # significance while the rank test still passed. The scaling makes the rank
     # test (numpy's lstsq default, eps * max(M, N) of the largest singular value)
     # independent of the units of each column.
-    norms = np.linalg.norm(whitened, axis=0)
-    norms = np.where(norms > 0.0, norms, 1.0)  # an all-zero column stays zero
+    norms = _column_norms(whitened)  # an all-zero column stays zero
     left, singular, right = np.linalg.svd(whitened / norms, full_matrices=False)
     cutoff = singular[0] * np.finfo(np.float64).eps * max(whitened.shape)
     rank = int(np.count_nonzero(singular > cutoff))

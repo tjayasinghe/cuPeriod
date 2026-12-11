@@ -31,6 +31,7 @@ from __future__ import annotations
 import functools
 import os
 import sys
+import tempfile
 
 # Windows: torch and numpy/scipy (MKL) each vendor an OpenMP runtime; importing torch
 # after numpy aborts with "OMP: Error #15" unless the duplicate load is allowed. We set
@@ -82,6 +83,9 @@ _NOT_GPU = re.compile(r"(?:^|[\s(])not\s+gpu(?![\w:+\-.\[\]\\/])")
 #: The environment values replaced by :func:`hide_gpu_environment` in this session;
 #: present only in a run that deselects the ``gpu`` tests.
 _HIDDEN_GPU_ENV = pytest.StashKey[dict[str, str | None]]()
+
+#: The cuPeriod settings the session replaced (see :func:`isolate_cuperiod_settings`).
+_CUPERIOD_ENV = pytest.StashKey[dict[str, str | None]]()
 
 
 def _importable(name: str) -> bool:
@@ -187,7 +191,8 @@ def hide_gpu_environment() -> dict[str, str | None]:
 
 
 def restore_environment(saved: Mapping[str, str | None]) -> None:
-    """Put back environment values saved by :func:`hide_gpu_environment`."""
+    """Put back environment values saved by :func:`hide_gpu_environment` or
+    :func:`isolate_cuperiod_settings`."""
     for name, value in saved.items():
         if value is None:
             os.environ.pop(name, None)
@@ -214,6 +219,27 @@ def hide_gpus(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def isolate_cuperiod_settings() -> dict[str, str | None]:
+    """Keep the session off the developer's own cuPeriod cache and settings.
+
+    ``error_renormalisation="auto"`` (the Gaia photometry readers' default) applies
+    the tables named by ``CUPERIOD_GAIA_RENORMALISATION`` or saved in the cache by
+    ``download_gaia_error_renormalisation()``. No test may read differently on a
+    machine where they are installed, so for the whole session -- set at configure
+    time, before any fixture of any scope reads Gaia data, and inherited by worker
+    processes -- the variable is unset and the cache points at a folder that is never
+    created (tests that need tables write their own). Returns the replaced values for
+    :func:`restore_environment`.
+    """
+    names = ("CUPERIOD_CACHE_DIR", "CUPERIOD_GAIA_RENORMALISATION")
+    saved = {name: os.environ.get(name) for name in names}
+    os.environ["CUPERIOD_CACHE_DIR"] = os.path.join(
+        tempfile.gettempdir(), f"cuperiod-tests-no-cache-{os.getpid()}"
+    )
+    os.environ.pop("CUPERIOD_GAIA_RENORMALISATION", None)
+    return saved
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
@@ -222,13 +248,15 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     if deselects_gpu(str(config.getoption("markexpr", default="") or "")):
         config.stash[_HIDDEN_GPU_ENV] = hide_gpu_environment()
+    config.stash[_CUPERIOD_ENV] = isolate_cuperiod_settings()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    saved = config.stash.get(_HIDDEN_GPU_ENV, None)
-    if saved is not None:
-        restore_environment(saved)
-        del config.stash[_HIDDEN_GPU_ENV]
+    for key in (_HIDDEN_GPU_ENV, _CUPERIOD_ENV):
+        saved = config.stash.get(key, None)
+        if saved is not None:
+            restore_environment(saved)
+            del config.stash[key]
 
 
 @pytest.fixture(autouse=True)
@@ -240,23 +268,6 @@ def _keep_unmarked_tests_off_hidden_gpus(
         return
     if request.node.get_closest_marker("gpu") is None:
         hide_gpus(monkeypatch)
-
-
-@pytest.fixture(autouse=True)
-def _isolate_cuperiod_cache(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    """Keep every test off the developer's own cuPeriod cache and settings.
-
-    ``error_renormalisation="auto"`` (the Gaia photometry readers' default) applies
-    the tables named by ``CUPERIOD_GAIA_RENORMALISATION`` or saved in the cache by
-    ``download_gaia_error_renormalisation()``. A test must not read differently on a
-    machine where they are installed, so the variable is unset and the cache points at
-    a folder that is never created (tests that need tables write their own).
-    """
-    cache = tmp_path_factory.getbasetemp() / "no-cuperiod-cache"
-    monkeypatch.setenv("CUPERIOD_CACHE_DIR", str(cache))
-    monkeypatch.delenv("CUPERIOD_GAIA_RENORMALISATION", raising=False)
 
 
 @pytest.hookimpl(tryfirst=True)

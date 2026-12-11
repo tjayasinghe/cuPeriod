@@ -193,6 +193,18 @@ def _hostile_documents(base: str, outside: Path) -> dict[str, bytes]:
             + f'<DATA><FITS extnum="1"><STREAM href="{url}/fits"/></FITS></DATA>'
             + "</TABLE>"
         ).encode(),
+        # expat expands internal entities and applies DTD attribute defaults, and
+        # astropy follows the href either gives.
+        "internal-entity": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            f"<!DOCTYPE VOTABLE [<!ENTITY s '<STREAM href=\"{url}/entity\"/>'>]>\n"
+            + streamed(url, "&s;").split("\n", 1)[1]
+        ).encode(),
+        "dtd-default-href": (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<!DOCTYPE VOTABLE [<!ATTLIST STREAM href CDATA "{url}/default">]>\n'
+            + streamed(url, "<STREAM/>").split("\n", 1)[1]
+        ).encode(),
     }
 
 
@@ -832,3 +844,50 @@ def test_columns_leaves_files_of_several_tables_whole(tmp_path: Path) -> None:
 def test_columns_still_refuses_external_data() -> None:
     with pytest.raises(VOTableError, match="STREAM href"):
         read_votable(streamed("http://127.0.0.1:9/x").encode(), columns=["hjd"])
+
+
+@pytest.mark.parametrize(
+    "stray",
+    [
+        '<GROUP name="g"><FIELD name="note" datatype="int"/></GROUP>',
+        '<field name="note" datatype="int"/>',
+        '<PARAM name="p" datatype="int" value="1"><FIELD name="note" datatype="int"/>'
+        "</PARAM>",
+        '<INFO name="i" value="v"><FIELD name="note" datatype="int"/></INFO>',
+    ],
+    ids=["group", "lower-case", "in-param", "in-info"],
+)
+def test_columns_counts_only_the_fields_astropy_registers(stray: str) -> None:
+    # A selection goes by position: a FIELD that is no column (inside a GROUP, a
+    # PARAM, an INFO, or not spelled FIELD) must not shift the others.
+    t, y, e = _rows()
+    text = votable(
+        "<TABLE>" + _fields(("hjd", "mag", "magerr")).replace(
+            '<FIELD name="mag"', stray + '<FIELD name="mag"'
+        ) + _tabledata(t, y, e) + "</TABLE>"
+    ).encode()
+    (whole,) = read_votable(text)
+    assert whole.table.colnames == ["hjd", "mag", "magerr"]
+    (narrow,) = read_votable(text, columns=["magerr"])
+    assert narrow.table.colnames == ["magerr"]
+    assert np.array_equal(np.asarray(narrow.table["magerr"]), e)
+
+
+def test_columns_takes_a_field_named_only_by_its_id() -> None:
+    t, y, e = _rows()
+    fields = (
+        '<FIELD name="hjd" datatype="double"/><FIELD ID="mag" datatype="double"/>'
+        '<FIELD name="magerr" datatype="double"/>'
+    )
+    text = votable("<TABLE>" + fields + _tabledata(t, y, e) + "</TABLE>").encode()
+    (narrow,) = read_votable(text, columns=["mag", "hjd"])
+    assert narrow.table.colnames == ["hjd", "mag"]
+    assert np.array_equal(np.asarray(narrow.table["mag"]), y)
+
+
+def test_columns_takes_one_name_as_a_string() -> None:
+    data, _ = _wide_votable("binary2")
+    assert read_votable(data, columns="Mag")[0].table.colnames == ["Mag"]
+    assert read_votable(data, columns=lambda names: "hjd")[0].table.colnames == [
+        "hjd"
+    ]

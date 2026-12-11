@@ -36,6 +36,22 @@ ORBIT_PARAMETERS: Final = ("A", "B", "F", "G")
 #: so a nuisance term called ``parallax`` would silently replace the parallax.
 _RESERVED_NAMES: Final = frozenset(_BASE_PARAMETERS + ORBIT_PARAMETERS)
 
+#: The narrowest prior a nuisance coefficient may take. Its pseudo-observation weighs
+#: ``1/sigma**2`` in the normal equations, which must stay finite (1e300 here). A
+#: coefficient meant to be exactly 0 is better left out of the nuisance columns.
+_MIN_PRIOR_SIGMA: Final = 1e-150
+
+
+def _column_norms(matrix: np.ndarray, axis: int = 0) -> np.ndarray:
+    """Euclidean norms along ``axis`` that cannot overflow (each vector is divided by
+    its largest magnitude first). A zero vector gets 1, so dividing by it is a no-op.
+    """
+    peak = np.max(np.abs(matrix), axis=axis, keepdims=True)
+    peak = np.where(peak > 0.0, peak, 1.0)
+    norms = peak * np.sqrt(np.sum((matrix / peak) ** 2, axis=axis, keepdims=True))
+    norms = np.where(norms > 0.0, norms, 1.0)
+    return np.squeeze(norms, axis=axis)
+
 
 def _vector(values: object, name: str) -> FloatArray:
     return as_float_array(values, name=name, ndim=1)
@@ -96,7 +112,8 @@ class AlongScanSeries:
         ``0 = p +- sigma``, so a coefficient the measurements constrain poorly stays
         near 0. :func:`cuperiod.read_gaia_epoch_astrometry` gives its ``"colour"``
         term the prior AGIS used, 0.085 um^-1. Each name must be a nuisance column,
-        and each standard deviation a positive number.
+        and each standard deviation a number from 1e-150 up (to hold a coefficient
+        at exactly 0, leave its column out).
     """
 
     time: FloatArray
@@ -160,6 +177,12 @@ class AlongScanSeries:
                 raise ValueError(
                     f"the prior on {key!r} must be a positive standard deviation, "
                     f"got {sigma!r}"
+                )
+            if value < _MIN_PRIOR_SIGMA:
+                raise ValueError(
+                    f"the prior on {key!r} is too narrow ({sigma!r} < "
+                    f"{_MIN_PRIOR_SIGMA:g}); to hold the coefficient at 0, leave the "
+                    "nuisance column out instead"
                 )
             prior[key] = value
         reference = self.reference_epoch

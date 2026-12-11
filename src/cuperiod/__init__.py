@@ -160,7 +160,7 @@ from cuperiod.surveys.gaia_astrometry import (
 try:
     __version__ = _version("cuperiod")
 except PackageNotFoundError:  # pragma: no cover - source tree, no metadata
-    __version__ = "1.3.0"
+    __version__ = "1.4.0"
 
 __all__ = [
     "__version__",

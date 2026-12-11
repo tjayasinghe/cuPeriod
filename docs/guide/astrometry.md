@@ -160,7 +160,9 @@ imports cupy or looks for a GPU.
   [0, 1]. It does not depend on the error scale.
 * `"chi2"`: Δχ² itself. With correct errors it is roughly χ² with 4 degrees of freedom
   at a single frequency when there is no orbit.
-* `"f"`: the F statistic, (Δχ²/4) / (χ²/(N − p − 4)).
+* `"f"`: the F statistic, (Δχ²/4) / (χ²/(N − p − 4)), with χ² what is left with the
+  orbit, p the single-star parameters and N the measurements plus one per prior
+  (`nuisance_prior`).
 
 Δχ² is always in `pg.extras["delta_chi2"]`. The default grid runs from one cycle per
 baseline to 1 c/d, with ten samples per resolution element. A lower

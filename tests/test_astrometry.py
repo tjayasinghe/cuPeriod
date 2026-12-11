@@ -429,3 +429,30 @@ def test_fit_astrometry_guards() -> None:
     )
     with pytest.raises(InsufficientDataError, match="degenerate"):
         cup.fit_astrometry(one_angle)
+
+
+@pytest.mark.parametrize("sigma", [1e-20, 1e-150])
+def test_a_narrow_prior_tends_to_leaving_the_column_out(binary, sigma: float) -> None:
+    # The prior's row of 1/sigma used to set the rank test's scale in the
+    # periodogram's single-star solve: from sigma ~ 1e-16 a well-posed model was
+    # reported degenerate.
+    series, _ = binary
+    held = _with_prior(series, sigma)
+    bare = dataclasses.replace(series, nuisance={})
+    grid = GridSpec(
+        kind="frequency",
+        values=np.array([1e-3, 0.5, 1.0, 40.0, 300.0]) / series.baseline,
+    )
+    pg = cup.astrometric_periodogram(held, grid=grid, normalization="chi2")
+    reference = cup.astrometric_periodogram(bare, grid=grid, normalization="chi2")
+    assert np.allclose(
+        pg.extras["delta_chi2"], reference.extras["delta_chi2"], rtol=1e-10
+    )
+    fit, bare_fit = cup.fit_astrometry(held), cup.fit_astrometry(bare)
+    assert abs(fit.parameters["colour"]) < 1e-12
+    for name in bare_fit.names:
+        assert fit.parameters[name] == pytest.approx(
+            bare_fit.parameters[name], abs=1e-9 * bare_fit.errors[name]
+        )
+    with pytest.raises(ValueError, match="too narrow"):
+        _with_prior(series, 1e-200)

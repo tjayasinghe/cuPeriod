@@ -66,7 +66,11 @@ from typing import Any, Final, Literal
 
 import numpy as np
 
-from cuperiod.astrometry.series import ORBIT_PARAMETERS, AlongScanSeries
+from cuperiod.astrometry.series import (
+    ORBIT_PARAMETERS,
+    AlongScanSeries,
+    _column_norms,
+)
 from cuperiod.core._typing import FloatArray
 from cuperiod.core.backend import (
     cuda_available,
@@ -170,7 +174,12 @@ class _Prepared:
         prior = series.prior_rows()
         design = np.concatenate([x0 * root[:, None], prior])
         target = np.concatenate([series.abscissa * root, np.zeros(prior.shape[0])])
-        coef, _residual, rank, _sv = np.linalg.lstsq(design, target, rcond=None)
+        # Columns scaled to unit norm: a narrow prior's 1/sigma would otherwise set
+        # the rank test's scale and make every other column look negligible.
+        norms = _column_norms(design)
+        design = design / norms
+        scaled, _residual, rank, _sv = np.linalg.lstsq(design, target, rcond=None)
+        coef = scaled / norms
         if rank < x0.shape[1]:
             raise InsufficientDataError(
                 "astrometric periodogram: the single-star model is degenerate for this "
@@ -191,7 +200,7 @@ class _Prepared:
         # down to the residual's own rounding (1e-13 there).
         correction = np.linalg.lstsq(
             design, np.concatenate([residual * root, prior_residual]), rcond=None
-        )[0]
+        )[0] / norms
         residual = residual - x0 @ correction
         prior_residual = prior_residual - prior @ correction
         self.names = names
@@ -360,7 +369,7 @@ def _projected_delta_chi2(
     prior = series.prior_rows()
     n_prior = prior.shape[0]
     x0w = np.concatenate([x0 * root[:, None], prior])
-    q0, _r = np.linalg.qr(x0w / np.linalg.norm(x0w, axis=0))
+    q0, _r = np.linalg.qr(x0w / _column_norms(x0w))
 
     def orthogonalise(values: np.ndarray) -> np.ndarray:
         # ``values`` is (n,) or (frequencies, n, 4); matmul broadcasts over both.
@@ -510,7 +519,10 @@ def astrometric_periodogram(
         correct errors, about chi-square with 4 degrees of freedom at one frequency
         under the no-orbit hypothesis); ``"f"`` is the F statistic
         ``(Delta chi^2 / 4) / (chi^2 / (N - p - 4))``, robust to a common error
-        scale. ``Delta chi^2`` is always in ``extras["delta_chi2"]``.
+        scale, with ``chi^2`` the chi-square left with the orbit, ``p`` the
+        single-star parameters and ``N`` the measurements plus one per prior of
+        the series' ``nuisance_prior``. ``Delta chi^2`` is always in
+        ``extras["delta_chi2"]``.
     backend : str, default "auto"
         ``"numpy"`` (direct sums, any grid), ``"finufft"`` (CPU NUFFT) or
         ``"cufinufft"`` (GPU NUFFT), or ``"auto"``/``"cpu"``/``"gpu"``. The NUFFT

@@ -4,7 +4,7 @@ All notable changes to cuPeriod are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-10
 
 Everything below is measured against 1.3.0. The Gaia readers, the survey search
 ceiling, the Gaia alias labels, the astrometry package and VOTable input are new in
@@ -110,9 +110,10 @@ only what moves for code and data that worked with 1.3.0.
 - **`AlongScanSeries`**: the one-dimensional astrometry of one source (time,
   abscissa, error, scan angle, parallax factor, nuisance terms, reference epoch). A
   nuisance column may not take a fitted parameter's name (`parallax`, `A`, …).
-  `nuisance_prior={name: sigma}` holds a nuisance coefficient to a Gaussian prior about
-  0: one pseudo-observation in every fit and in the periodogram's single-star model,
-  counted in a fit's `chi2` and `dof` (`AstrometricFit.n_prior`).
+  `nuisance_prior={name: sigma}` (sigma from 1e-150) holds a nuisance coefficient to a
+  Gaussian prior about 0: one pseudo-observation in every fit and in the periodogram's
+  single-star model, counted in a fit's `chi2` and `dof` (`AstrometricFit.n_prior`)
+  and in the `"f"` normalization's N.
 - **Gaia DR4 epoch-astrometry reader** (`cuperiod.read_gaia_epoch_astrometry`,
   `iter_gaia_epoch_astrometry`). It reads DataLink `EPOCH_ASTROMETRY` files with
   per-CCD arrays: barycentric times from the nanosecond TCB counts and
@@ -153,7 +154,8 @@ only what moves for code and data that worked with 1.3.0.
   raises `VOTableError` (also `cuperiod.VOTableError`) naming it. Folder scans take
   `.vot`/`.votable` files by name, and `.xml` files only when their root element is
   `VOTABLE`. `read_votable(columns=...)` decodes only the FIELDs a caller names (or a
-  function of the FIELD names picks) in a single-TABLE file.
+  function of the FIELD names picks) in a single-TABLE file, and reads the file whole
+  whenever astropy's view of its FIELDs differs from that selection.
 
 ### Changed
 
@@ -1799,6 +1801,7 @@ First public release.
   parity, on 72 real ASAS-SN light curves across six variability classes and on confirmed
   Kepler transits.
 
+[1.4.0]: https://github.com/tjayasinghe/cuPeriod/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/tjayasinghe/cuPeriod/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/tjayasinghe/cuPeriod/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/tjayasinghe/cuPeriod/compare/v1.0.0...v1.1.0
